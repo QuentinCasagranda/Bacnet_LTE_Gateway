@@ -14,10 +14,5 @@ config WIFI_SAMPLE_PSK
 	help
 	  WPA2 password used to connect to the target AP.
 	  For example: "PSK"
-
-config MAX_BINDINGS
-	int "Maximum number of binding allowed"
-	help
-	  Maximum number of binding allowed between the GPIOs and the BACnet objects.
-
+	  
 source "Kconfig.zephyr"

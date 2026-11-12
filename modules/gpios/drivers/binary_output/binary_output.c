@@ -14,6 +14,17 @@ static int binary_output_init (const struct device *dev);
 static uint32_t binary_output_get_object_instance(const struct device *dev);
 static int binary_output_state_update(const struct device *dev);
 
+/**
+ * @brief Initialise the gpio.
+ *
+ * Set the gpio as an OUTPUT and create a BACnet object corresponding
+ * to the gpio function.
+ *
+ * @param dev Pointer to a devicetree device node.
+ *
+ * @retval 0 The gpio has been correctly initialised.
+ * @retval -ENODEV The gpio is not ready or can't be configured as OUTPUT.
+ */
 static int binary_output_init(const struct device *dev){
 
     int ret;
@@ -42,6 +53,14 @@ static int binary_output_init(const struct device *dev){
     return 0;
 }
 
+/**
+ * @brief return the BACnet object linked to the gpio.
+ *
+ *
+ * @param dev Pointer to a devicetree device node.
+ *
+ * @return the instance of the BACnet object.
+ */
 static uint32_t binary_output_get_object_instance(const struct device *dev){
 
     uint32_t ret;
@@ -53,6 +72,16 @@ static uint32_t binary_output_get_object_instance(const struct device *dev){
     return ret;
 }
 
+/**
+ * @brief Update the gpio state from the linked BACnet object.
+ *
+ * Read the value of the BACnet object to update the gpio state.
+ *
+ * @param dev Pointer to a devicetree device node.
+ *
+ * @retval 0 The gpio has been successfully updated.
+ * @retval -EINVAL Failed to update the BACnet object PV is null.
+ */
 static int binary_output_state_update(const struct device *dev){
 
     int ret;

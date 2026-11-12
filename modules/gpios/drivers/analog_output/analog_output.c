@@ -14,6 +14,16 @@ static int analog_output_init (const struct device *dev);
 static uint32_t analog_output_get_object_instance(const struct device *dev);
 static int analog_output_value_update(const struct device *dev);
 
+/**
+ * @brief Initialise the gpio.
+ *
+ * Create a BACnet object corresponding to the gpio function.
+ *
+ * @param dev Pointer to a devicetree device node.
+ *
+ * @retval 0 The gpio has been correctly initialised.
+ * @retval -ENODEV The gpio is not ready.
+ */
 static int analog_output_init(const struct device *dev){
 
     const struct analog_output_config *cfg = (const struct analog_output_config *)dev->config ;
@@ -33,6 +43,14 @@ static int analog_output_init(const struct device *dev){
     return 0;
 }
 
+/**
+ * @brief return the BACnet object linked to the gpio.
+ *
+ *
+ * @param dev Pointer to a devicetree device node.
+ *
+ * @return the instance of the BACnet object.
+ */
 static uint32_t analog_output_get_object_instance(const struct device *dev){
 
     uint32_t ret;
@@ -44,6 +62,19 @@ static uint32_t analog_output_get_object_instance(const struct device *dev){
     return ret;
 }
 
+
+/**
+ * @brief Update the gpio state from the linked BACnet object.
+ *
+ * Read the value of the BACnet object to update the gpio state.
+ * It works on a percentage so if the value is bigger than 100 
+ * it will be seen as 100. And the BACnet object PV will be set to 100.
+ *
+ * @param dev Pointer to a devicetree device node.
+ *
+ * @retval 0 The gpio has been successfully updated.
+ * @retval a value from pwm_set_dt().
+ */
 static int analog_output_value_update(const struct device *dev){
 
     int ret;
@@ -59,7 +90,7 @@ static int analog_output_value_update(const struct device *dev){
         }
     }
     
-    // mettre pwm
+
     ret = pwm_set_dt(output, output->period, output->period * (value/(float)100));
     if (ret < 0)
     {

@@ -1,7 +1,6 @@
 #ifndef _GPIOS_H_
 #define _GPIOS_H_
 
-#define MAX_BINDINGS 32
 
 // Alias defines
 #define LED_RED_NODE DT_ALIAS(led_red)

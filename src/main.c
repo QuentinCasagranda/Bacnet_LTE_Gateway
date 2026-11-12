@@ -120,9 +120,9 @@ static void BACnet_Device_Init_Handler(void *context)
     {
         for (uint8_t i = 0; i < 6; i++)
         {
-            datetime_set_time(&start, 16, 10*i, 0, 0);
+            datetime_set_time(&start, 15, 10*i, 0, 0);
             
-            datetime_set_time(&end, 16, 10*i+5, 0, 0);
+            datetime_set_time(&end, 15, 10*i+5, 0, 0);
             
             ret = schedule_add_weekly_event(start, end, value, j, Schedule_Instance);
             if (ret < 0)

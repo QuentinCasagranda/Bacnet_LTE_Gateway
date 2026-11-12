@@ -31,7 +31,16 @@ const struct analog_output_api *ao_0_api = NULL;
 const struct analog_output_api *ao_1_api = NULL;
 #endif
 
-
+/**
+ * @brief Initialise the gpios from the .
+ *
+ * Read the value of the BACnet object to update the gpio state.
+ *
+ * @param dev Pointer to a devicetree device node.
+ *
+ * @retval 0 The gpio has been successfully updated.
+ * @retval -EINVAL Failed to update the BACnet object PV is null.
+ */
 int gpio_init(void)
 {   
     #ifdef CONFIG_CUSTOM_BINARY_OUTPUT

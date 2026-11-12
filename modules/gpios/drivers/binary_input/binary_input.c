@@ -14,6 +14,17 @@ static int binary_input_init (const struct device *dev);
 static uint32_t binary_input_get_object_instance(const struct device *dev);
 static int binary_input_state_update(const struct device *dev);
 
+/**
+ * @brief Initialise the gpio.
+ *
+ * Set the gpio as an INPUT and create a BACnet object corresponding
+ * to the gpio function.
+ *
+ * @param dev Pointer to a devicetree device node.
+ *
+ * @retval 0 The gpio has been correctly initialised.
+ * @retval -ENODEV The gpio is not ready or can't be configured as INPUT.
+ */
 static int binary_input_init(const struct device *dev){
 
     int ret;
@@ -42,6 +53,14 @@ static int binary_input_init(const struct device *dev){
     return 0;
 }
 
+/**
+ * @brief return the BACnet object linked to the gpio.
+ *
+ *
+ * @param dev Pointer to a devicetree device node.
+ *
+ * @return the instance of the BACnet object.
+ */
 static uint32_t binary_input_get_object_instance(const struct device *dev){
 
     uint32_t ret;
@@ -53,6 +72,21 @@ static uint32_t binary_input_get_object_instance(const struct device *dev){
     return ret;
 }
 
+/**
+ * @brief Update BACnet object from the gpio state.
+ *
+ * Read the value of the gpio to update the BACnet object PV.
+ *
+ * @param dev Pointer to a devicetree device node.
+ *
+ * @retval 0 The BACnetobject PV has been successfully updated.
+ * @retval -1 Failed to update the BACnet object PV.
+ * @retval Returns from gpio_pin_get_dt() :
+ * @retval 1 If pin logical value is 1 / active.
+ * @retval 0 If pin logical value is 0 / inactive.
+ * @retval -EIO I/O error when accessing an external GPIO chip.
+ * @retval -EWOULDBLOCK if operation would block.
+ */
 static int binary_input_state_update(const struct device *dev){
 
     int value;
