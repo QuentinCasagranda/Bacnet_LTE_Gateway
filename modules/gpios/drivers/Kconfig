@@ -1,0 +1,3 @@
+rsource "binary_output/Kconfig"
+rsource "binary_input/Kconfig"
+rsource "analog_output/Kconfig"

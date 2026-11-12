@@ -1,0 +1,7 @@
+# Create the new option in menuconfig
+config CUSTOM_BINARY_INPUT
+    bool "Custom binary input"
+    default n
+    depends on GPIO && BACNETSTACK && BACNET_BASIC_OBJECT_BINARY_INPUT
+    help
+        Enable the custom binary input driver

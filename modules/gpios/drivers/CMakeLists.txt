@@ -1,0 +1,4 @@
+
+add_subdirectory_ifdef(CONFIG_CUSTOM_BINARY_OUTPUT binary_output)
+add_subdirectory_ifdef(CONFIG_CUSTOM_ANALOG_OUTPUT analog_output)
+add_subdirectory_ifdef(CONFIG_CUSTOM_BINARY_INPUT binary_input)

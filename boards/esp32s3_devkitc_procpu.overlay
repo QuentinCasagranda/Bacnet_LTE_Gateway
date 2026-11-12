@@ -1,0 +1,95 @@
+
+
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/{
+    aliases{
+        led-red = &led_red;
+        led-blue = &led_blue;
+        led-yellow = &led_yellow;
+        button-0 = &button_0;
+    };
+
+    custom-bo {
+
+        led_red: custom_bo_0 {
+            compatible = "custom,binary-output";
+            bacnet-instance = <0>;
+            pin = <&led_0>;
+        };
+    };
+    custom-bi {
+
+        button_0: custom_bi_0 {
+            compatible = "custom,binary-input";
+            bacnet-instance = <0>;
+            pin = <&button_led>;
+        };
+    };
+
+    custom-ao {
+
+        led_blue: custom_ao_0 {
+            compatible = "custom,analog-output";
+            bacnet-instance = <0>;
+			pwms = <&ledc0 0 PWM_MSEC(2) PWM_POLARITY_NORMAL>;
+        };
+        led_yellow: custom_ao_1 {
+            compatible = "custom,analog-output";
+            bacnet-instance = <1>;
+			pwms = <&ledc0 1 PWM_MSEC(2) PWM_POLARITY_NORMAL>;
+        };
+    };
+
+    buttons {
+		compatible = "gpio-keys";
+        polling-mode;
+
+        button_led: gpio5 {
+            gpios = <&gpio0 5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "LED Button";
+        };
+    };
+
+    leds {
+        compatible = "gpio-leds";
+
+        led_0: gpio6 {
+          gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
+        };
+    };
+    
+};
+
+
+
+&pinctrl {
+	ledc0_default: ledc0_default {
+		group0 {
+			pinmux = <LEDC_CH0_GPIO1>;
+			output-enable;
+		};
+		group1 {
+			pinmux = <LEDC_CH1_GPIO2>;
+			output-enable;
+		};
+	};
+};
+
+&ledc0 {
+	pinctrl-0 = <&ledc0_default>;
+	pinctrl-names = "default";
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel0@0 {
+		reg = <0x0>;
+		timer = <0>;
+	};
+
+	channel1@1 {
+		reg = <0x1>;
+		timer = <0>;
+	};
+};

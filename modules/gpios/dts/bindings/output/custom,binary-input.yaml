@@ -1,0 +1,14 @@
+# Description of the device
+description: Custom binary input
+
+compatible: "custom,binary-input"
+
+properties:
+  pin:
+    type: phandle
+    required: true
+  bacnet-instance:
+    type: int
+    required: true
+    min: 0
+    max: 4194303

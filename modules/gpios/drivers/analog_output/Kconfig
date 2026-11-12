@@ -1,0 +1,7 @@
+# Create the new option in menuconfig
+config CUSTOM_ANALOG_OUTPUT
+    bool "Custom analog output"
+    default n
+    depends on GPIO && BACNETSTACK && BACNET_BASIC_OBJECT_ANALOG_OUTPUT && PWM
+    help
+        Enable the custom analog output driver
