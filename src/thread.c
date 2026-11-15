@@ -2,6 +2,7 @@
 #include "thread.h"
 #include "wifi.h"
 #include "gpios.h"
+#include "http_server.h"
 #ifdef CONFIG_CUSTOM_ANALOG_OUTPUT
 #include "analog_output.h"
 #endif
@@ -12,9 +13,13 @@
 #include "binary_input.h"
 #endif
 
+#include <zephyr/logging/log.h>
+LOG_MODULE_REGISTER(threads, LOG_LEVEL_DBG);
+
 // Threads creation
 K_THREAD_DEFINE(wifi_thread, WIFI_STACK_SIZE, wifi_thread_fn, NULL, NULL, NULL, 8, 0, 0);
-K_THREAD_DEFINE(bacnet_thread, BACNET_STACK_SIZE, bacnet_thread_fn, NULL, NULL, NULL, 8, 0, 0);
+// K_THREAD_DEFINE(bacnet_thread, BACNET_STACK_SIZE, bacnet_thread_fn, NULL, NULL, NULL, 8, 0, 0);
+K_THREAD_DEFINE(http_thread, HTTP_STACK_SIZE, http_thread_fn, NULL, NULL, NULL, 8, 0, 0);
 
 
 // Threads functions
@@ -38,7 +43,6 @@ static void wifi_thread_fn (void *p1, void *p2, void *p3){
     
 
 }
-
 
 static void bacnet_thread_fn (void *p1, void *p2, void *p3){
     ARG_UNUSED(p1);
@@ -77,4 +81,21 @@ static void bacnet_thread_fn (void *p1, void *p2, void *p3){
        #endif
     }
 
+}
+
+static void http_thread_fn (void *p1, void *p2, void *p3){
+    ARG_UNUSED(p1);
+    ARG_UNUSED(p2);
+    ARG_UNUSED(p3);
+    k_sleep(K_SECONDS(10));
+    int ret = web_server_start();
+    LOG_INF("Web server started, error %d", ret);
+    if (ret < 0){
+        LOG_ERR("Failed to start web server, error %d", ret);
+    }
+    
+    while (true){
+        k_sleep(K_FOREVER);
+    }
+    
 }

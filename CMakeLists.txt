@@ -4,9 +4,36 @@ cmake_minimum_required(VERSION 3.28.0)
 set(ZEPHYR_EXTRA_MODULES "${CMAKE_CURRENT_SOURCE_DIR}/modules/gpios")
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
-project(test_wifi)
+project(Gateway_bacnet)
 
-target_sources(app PRIVATE ./src/main.c ./src/wifi.c ./src/thread.c ./src/gpio.c ./src/Schedules_operations.c)
+# option to use http services
+option(INCLUDE_HTML_CONTENT "Include the HTML content" ON)
 
+FILE(GLOB app_sources src/*.c)
+target_sources(app PRIVATE ${app_sources})
+
+
+# ---------------------- ADD  ----------------------
+set(gen_dir ${ZEPHYR_BINARY_DIR}/include/generated/)
+
+target_link_libraries(app PRIVATE zephyr_interface zephyr)
+
+zephyr_linker_sources(SECTIONS sections-rom.ld)
+zephyr_linker_section(
+  NAME http_resource_desc_http_service
+  KVMA RAM_REGION GROUP RODATA_REGION
+)
+
+
+foreach(web_resource
+  index.html
+  main.js
+)
+  generate_inc_file_for_target(app
+    static_http_server_resources/${web_resource}
+    ${gen_dir}/${web_resource}.gz.inc
+    --gzip
+  )
+endforeach()
 
 target_include_directories(app PUBLIC ./inc)

@@ -166,25 +166,23 @@ static struct http_resource_detail_dynamic led_resource_detail = {
 	.user_data = NULL,
 };
 
-#if defined(CONFIG_NET_SAMPLE_HTTP_SERVICE)
-static uint16_t test_http_service_port = CONFIG_NET_SAMPLE_HTTP_SERVER_SERVICE_PORT;
-HTTP_SERVICE_DEFINE(test_http_service, NULL, &test_http_service_port,
+
+static uint16_t http_service_port = 80;
+HTTP_SERVICE_DEFINE(http_service, NULL, &http_service_port,
 		    CONFIG_HTTP_SERVER_MAX_CLIENTS, 10, NULL, NULL, NULL);
 
-HTTP_RESOURCE_DEFINE(index_html_gz_resource, test_http_service, "/",
+HTTP_RESOURCE_DEFINE(index_html_gz_resource, http_service, "/",
 		     &index_html_gz_resource_detail);
 
-HTTP_RESOURCE_DEFINE(main_js_gz_resource, test_http_service, "/main.js",
+HTTP_RESOURCE_DEFINE(main_js_gz_resource, http_service, "/main.js",
 		     &main_js_gz_resource_detail);
 
-HTTP_RESOURCE_DEFINE(uptime_resource, test_http_service, "/uptime", &uptime_resource_detail);
+HTTP_RESOURCE_DEFINE(uptime_resource, http_service, "/uptime", &uptime_resource_detail);
 
-HTTP_RESOURCE_DEFINE(led_resource, test_http_service, "/led", &led_resource_detail);
+HTTP_RESOURCE_DEFINE(led_resource, http_service, "/led", &led_resource_detail);
 
-#endif
 
-int main(void)
+int web_server_start(void)
 {
-	http_server_start();
-	return 0;
+	return http_server_start();
 }
