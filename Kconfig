@@ -15,4 +15,10 @@ config WIFI_SAMPLE_PSK
 	  WPA2 password used to connect to the target AP.
 	  For example: "PSK"
 	  
+config BACNET_DEVICE_ID
+	int "device id"
+	default 260126
+	help
+		ID number used to create the device
+		For example: 260126
 source "Kconfig.zephyr"

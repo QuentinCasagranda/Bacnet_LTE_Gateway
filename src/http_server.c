@@ -17,6 +17,7 @@
 
 
 #include "http_server.h"
+#include "bacnet_discovery.h"
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(http_server, LOG_LEVEL_DBG);
@@ -166,6 +167,165 @@ static struct http_resource_detail_dynamic led_resource_detail = {
 	.user_data = NULL,
 };
 
+static int bacnet_handler(struct http_client_ctx *client,
+                          enum http_transaction_status status,
+                          const struct http_request_ctx *request_ctx,
+                          struct http_response_ctx *response_ctx,
+                          void *user_data)
+{
+    int ret;
+    DISC_DEV *devices = NULL;
+    static char *json_buf = NULL;
+    static size_t json_buf_size = 0;
+    unsigned count;
+    size_t json_size;
+    size_t offset;
+
+    ARG_UNUSED(client);
+    ARG_UNUSED(request_ctx);
+    ARG_UNUSED(user_data);
+
+    LOG_DBG("bacnet handler status %d", status);
+
+    if (status != HTTP_SERVER_REQUEST_DATA_FINAL) {
+        return 0;
+    }
+
+    count = get_devices_count();
+
+    devices = k_calloc(count, sizeof(DISC_DEV));
+    if (devices == NULL) {
+        LOG_ERR("Failed to allocate devices array");
+        return -ENOMEM;
+    }
+
+    for (uint8_t i = 0; i < count; i++) {
+        ret = get_network_devices(i, &devices[i]);
+        if (ret < 0) {
+            LOG_WRN("Cannot get device %u info, err %d", i, ret);
+            memset(&devices[i], 0, sizeof(DISC_DEV));
+        }
+    }
+
+    /* '[' + ']' + '\0' */
+    json_size = 3;
+
+	// Dynamically calculate the buffer size
+    for (uint8_t i = 0; i < count; i++) {
+        json_size += snprintf(
+            NULL,
+            0,
+            "%s{\"device_id\":%" PRIu32 ",\"max_apdu\":%u,\"network\":%u}",
+            (i == 0) ? "" : ",",
+            devices[i].device_id,
+            devices[i].max_apdu,
+            devices[i].bac_addr.net);
+    }
+
+	if (json_size > json_buf_size) {
+		if (json_buf == NULL)
+		{
+			json_buf = k_malloc(json_size);
+			if (json_buf == NULL) {
+				LOG_ERR("Failed to allocate JSON buffer");
+				k_free(devices);
+				return -ENOMEM;
+			}
+		}else
+		{
+			char *new_buf = k_realloc(json_buf, json_size);
+
+			if (new_buf == NULL) {
+				LOG_ERR("Failed to resize JSON buffer");
+				k_free(devices);
+				return -ENOMEM;
+			}
+
+			json_buf = new_buf;
+			json_buf_size = json_size;
+		}
+		
+	}
+	
+    offset = 0;
+
+    offset += snprintf(json_buf + offset,
+                       json_size - offset,
+                       "[");
+
+	//	write the devices infos in the buffer
+    for (uint8_t i = 0; i < count; i++) {
+        offset += snprintf(
+            json_buf + offset,
+            json_size - offset,
+            "%s{\"device_id\":%" PRIu32 ",\"max_apdu\":%u,\"network\":%u}",
+            (i == 0) ? "" : ",",
+            devices[i].device_id,
+            devices[i].max_apdu,
+            devices[i].bac_addr.net);
+    }
+
+    offset += snprintf(json_buf + offset,
+                       json_size - offset,
+                       "]");
+
+    response_ctx->body = json_buf;
+    response_ctx->body_len = offset;
+    response_ctx->final_chunk = true;
+
+    k_free(devices);
+
+    return 0;
+}
+
+// static int bacnet_handler(struct http_client_ctx *client, enum http_transaction_status status,
+// 			  const struct http_request_ctx *request_ctx,
+// 			  struct http_response_ctx *response_ctx, void *user_data)
+// {
+// 	int ret;
+// 	static char bacnet_buf[128];
+// 	DISC_DEV *device0;
+// 	unsigned count;
+
+// 	LOG_DBG("bacnet handler status %d", status);
+// 	count = get_devices_count();
+// 	device0 = calloc(count, sizeof(DISC_DEV));
+// 	for (uint8_t i = 0; i < count; i++)
+// 	{
+// 		ret = get_network_devices(i, device0[i]);
+// 		if (ret < 0)
+// 		{
+// 			LOG_INF("Cannot get device info of device %i. Error : %i", i, ret);
+// 		}
+// 	}
+	
+// 	if (status == HTTP_SERVER_REQUEST_DATA_FINAL) {
+// 		ret = snprintf(bacnet_buf, sizeof(bacnet_buf), "[{\"type\" : %i, \"name\" : %i, \"value\" : %i}]", device0.device_id, device0.max_apdu, device0.bac_addr.net);
+// 		if (ret < 0) {
+// 			LOG_ERR("Failed to snprintf uptime, err %d", ret);
+// 			return ret;
+// 		}
+
+// 		response_ctx->body = bacnet_buf;
+// 		response_ctx->body_len = ret;
+// 		response_ctx->final_chunk = true;
+// 		free(device0);
+// 	}else
+// 	{
+// 		free(device0);
+// 	}
+
+// 	return 0;
+// }
+
+static struct http_resource_detail_dynamic bacnet_resource_detail = {
+	.common = {
+			.type = HTTP_RESOURCE_TYPE_DYNAMIC,
+			.bitmask_of_supported_http_methods = BIT(HTTP_GET),
+		},
+	.cb = bacnet_handler,
+	.user_data = NULL,
+};
 
 static uint16_t http_service_port = 80;
 HTTP_SERVICE_DEFINE(http_service, NULL, &http_service_port,
@@ -181,8 +341,15 @@ HTTP_RESOURCE_DEFINE(uptime_resource, http_service, "/uptime", &uptime_resource_
 
 HTTP_RESOURCE_DEFINE(led_resource, http_service, "/led", &led_resource_detail);
 
+HTTP_RESOURCE_DEFINE(bacnet_resource, http_service, "/bacnet", &bacnet_resource_detail);
+
 
 int web_server_start(void)
 {
 	return http_server_start();
+}
+
+int web_server_stop(void)
+{
+	return http_server_stop();
 }

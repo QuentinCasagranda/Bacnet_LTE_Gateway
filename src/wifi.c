@@ -110,9 +110,9 @@ int wifi_connect(void)
  	if (connection_retry > 0)
 	{	
 		LOG_INF("Wait for [%is]",  10*connection_retry);
+		k_msleep(10000 * connection_retry);
 		LOG_INF("Connection retry number %i", connection_retry);
 		LOG_INF("Connecting to SSID: %s\n", sta_config.ssid);
-		k_msleep(10000 * connection_retry);
 	}
 
 	ret = connect_to_wifi();

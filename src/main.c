@@ -50,7 +50,7 @@
 LOG_MODULE_DECLARE(bacnet, CONFIG_BACNETSTACK_LOG_LEVEL);
 
 /* Default values before we get the device instance and name from settings */
-static const uint32_t Device_Instance = 260126;
+static const uint32_t Device_Instance = CONFIG_BACNET_DEVICE_ID;
 static const char *Device_Name = "BACnet GateWay";
 /* instances for our objects */
 static const uint32_t Analog_Value_Instance = 0;
@@ -146,8 +146,7 @@ static void BACnet_Device_Init_Handler(void *context)
     bacnet_basic_store_callback_set(bacnet_settings_basic_store);
     /* initialize timesync callback function. */
     /* local time and date */
-    apdu_set_unconfirmed_handler(
-        SERVICE_UNCONFIRMED_TIME_SYNCHRONIZATION, handler_timesync);
+    apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_TIME_SYNCHRONIZATION, handler_timesync);
     handler_timesync_set_callback_set(datetime_timesync);
     datetime_init();
     /* done */

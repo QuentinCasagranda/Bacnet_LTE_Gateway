@@ -30,19 +30,45 @@
         }
 
         table {
-            width: 100%;
+            width: auto;
             border-collapse: collapse;
             font-size: 0.95rem;
         }
 
-        td {
-            padding: 6px 0;
-            vertical-align: top;
+        tbody {
+            border: 1px solid #000000;
+        }
+
+        tr {
+            border-bottom: 1px solid #ddd
+        }
+        tr:last-child{
+            border-bottom:  1px solid #000;
+        }
+
+        th:last-child{
+            border-right: none;
+        }
+        td:last-child{
+            border-right: none;
+        }
+
+        th {
+            padding: 6px;
+            border-right: 1px solid #ddd;
+            border-top: 1px solid #000000;
             border-bottom: 1px solid #ddd;
         }
 
+        td {
+            padding: 6px 0;
+            text-align: center;
+            vertical-align: top;
+            border-right: 1px solid #ddd;
+        }
+
         td:last-child {
-            text-align: right;
+            text-align: center;
             padding-left: 12px;
             white-space: nowrap;
         }
@@ -54,9 +80,20 @@
 
     <h4>LED Control</h4>
     <p>The buttons below toggle the LED on the board, or print a message to the console if the board does not have an LED. This demonstrates dynamic handling of a POST request.</p>
-    <input id="led_on" type="button" value="LED on">
-    <input id="led_off" type="button" value="LED off">
+    <input id="led_on" type="button" value="LED off">
+    <input id="led_off" type="button" value="LED on">
 
+    <h4>bacnet objects</h4>
+    <p>Below is the device's Bacnet objects</p>
+    <table>
+        <tbody id="bacnet">
+            <tr>
+                <th>device ID</th>
+                <th>max APDU</th>
+                <th>network</th>
+            </tr>
+        </tbody>
+    </table>
     <h4>Uptime Counter</h4>
     <p>Below is the device uptime. This demonstrates dynamic handling of a GET request</p>
     <p id="uptime"></p>
