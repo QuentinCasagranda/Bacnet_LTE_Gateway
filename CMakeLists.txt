@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28.0)
 
-#set(EXTRA_CONF_FILE ${CMAKE_CURRENT_SOURCE_DIR}/wifi.conf)
+set(EXTRA_CONF_FILE ${CMAKE_CURRENT_SOURCE_DIR}/secrets.conf)
 set(ZEPHYR_EXTRA_MODULES "${CMAKE_CURRENT_SOURCE_DIR}/modules/gpios")
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})

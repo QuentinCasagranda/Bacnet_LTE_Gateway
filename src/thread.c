@@ -92,7 +92,7 @@ void bacnet_device_thread_fn (void *p1, void *p2, void *p3){
     client_init_handlers();
     while (!connected_to_wifi) k_sleep(K_SECONDS(1));
     k_sleep(K_SECONDS(3));
-    send_nolimit_whois();
+    bacnet_workqueue_init();
 
     while (true){
         k_sleep(K_FOREVER);

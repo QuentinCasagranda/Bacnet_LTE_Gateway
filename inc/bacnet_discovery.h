@@ -3,17 +3,49 @@
 /* BACnet Stack defines*/
 #include "bacnet/bacdef.h"
 
-typedef struct bacnet_discovered_device
+#define MAX_OBJECTS 64
+#define MAX_DEVICES 10
+
+#define BACNET_WQ_STACK_SIZE 5120
+#define BACNET_WQ_PRIORITY   5
+
+#define RP_WINDOW_MS 3000
+
+#define WHOIS_PERIOD_MS   (10 * 60 * 1000)
+#define WHOIS_WINDOW_MS    5000   /* délai laissé aux I-Am */
+#define MANUAL_WHOIS_MIN_INTERVAL_MS 2000
+#define MISS_LIMIT             2  /* cycles ratés avant offline */
+#define PURGE_AFTER_MS    (60 * 60 * 1000)
+
+BUILD_ASSERT(WHOIS_PERIOD_MS > WHOIS_WINDOW_MS,
+             "WHOIS_PERIOD_MS must be greater than WHOIS_WINDOW_MS");
+
+enum read_state { READ_IDLE, READ_PENDING, READ_DONE, READ_ERROR };
+
+typedef struct bacnet_device
 {
     uint32_t device_id;
     unsigned max_apdu;
+    bool seen;            /* a répondu pendant le cycle en cours */
+    uint8_t miss_count;   /* cycles consécutifs sans I-Am */
     BACNET_ADDRESS bac_addr;
-    
-}DISC_DEV;
+    BACNET_OBJECT_ID objects[MAX_OBJECTS];
+    uint16_t object_count;
+    int64_t last_seen;
+    bool online;
+    bool used;
+    enum read_state objects_read_state;
+    int read_err;
+}BAC_DEV;
 
-void custom_handler_i_am_add(uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src);
+
 void discovery_init_handlers(void);
-unsigned get_devices_count(void);
-int get_network_devices(unsigned int index, DISC_DEV *device);
-void send_nolimit_whois(void);
+int get_objects_from_device(BAC_DEV *dev);
+int request_read_objects(uint32_t device_id);
+bool device_copy_from_device_id(uint32_t device_id, BAC_DEV *out);
+bool device_copy_from_index(uint8_t index, BAC_DEV *out);
+uint8_t get_devices_count(void);
+int request_whois(void);
+
+void bacnet_workqueue_init(void);
 #endif

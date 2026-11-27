@@ -72,6 +72,37 @@
             padding-left: 12px;
             white-space: nowrap;
         }
+
+        .dropdown-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            color: #222;
+        }
+
+        .arrow {
+            transition: transform 0.2s ease;
+        }
+
+        .dropdown-toggle[aria-expanded="true"] .arrow {
+            transform: rotate(180deg);
+        }
+
+        .objects-row > td {
+            padding: 0;            /* retire le décalage visible à gauche */
+        }
+
+        .objects-table {
+            width: 100%;           /* prend toute la largeur de la cellule */
+            border-collapse: collapse;
+            table-layout: fixed;   /* optionnel : colonnes de largeur égale */
+        }
+
+        .objects-table th,
+        .objects-table td {
+            text-align: center;
+        }
+
     </style>
 </head>
 <body>
@@ -84,13 +115,15 @@
     <input id="led_off" type="button" value="LED on">
 
     <h4>bacnet objects</h4>
-    <p>Below is the device's Bacnet objects</p>
+    <p>Below is the network devices</p>
+    <input id="refresh_bacnet" type="button" value="refresh"> <input id="send_whois" type="button" value="whois">
     <table>
         <tbody id="bacnet">
             <tr>
                 <th>device ID</th>
                 <th>max APDU</th>
                 <th>network</th>
+                <th>objects</th>
             </tr>
         </tbody>
     </table>
