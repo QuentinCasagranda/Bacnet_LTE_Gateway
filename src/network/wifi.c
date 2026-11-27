@@ -2,7 +2,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/net/wifi_mgmt.h>
 
-#include "wifi.h"
+#include "network/wifi.h"
  
  
 LOG_MODULE_REGISTER(wifi);

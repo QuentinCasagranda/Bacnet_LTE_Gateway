@@ -22,7 +22,7 @@
 #include "bacnet/datalink/datalink.h"
 #include "bacnet/datalink/dlenv.h"
 
-#include "bacnet_client.h"
+#include "bacnet/bacnet_client.h"
 
 void client_init_handlers(void){
     apdu_set_unrecognized_service_handler_handler(handler_unrecognized_service);

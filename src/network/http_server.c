@@ -17,9 +17,9 @@
 
 #include "bacnet\bactext.h"
 
-#include "http_server.h"
-#include "bacnet_discovery.h"
-#include "bacnet_client.h"
+#include "network/http_server.h"
+#include "bacnet/bacnet_discovery.h"
+#include "bacnet/bacnet_client.h"
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(http_server, LOG_LEVEL_DBG);

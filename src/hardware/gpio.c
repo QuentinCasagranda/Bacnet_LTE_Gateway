@@ -2,7 +2,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/drivers/gpio.h>
-#include "gpios.h"
+#include "hardware/gpios.h"
 #ifdef CONFIG_CUSTOM_ANALOG_OUTPUT
 #include "analog_output.h"
 #endif

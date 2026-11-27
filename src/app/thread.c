@@ -1,10 +1,10 @@
 #include <zephyr/kernel.h>
-#include "thread.h"
-#include "wifi.h"
-#include "gpios.h"
-#include "http_server.h"
-#include "bacnet_client.h"
-#include "bacnet_discovery.h"
+#include "app/thread.h"
+#include "network/wifi.h"
+#include "hardware/gpios.h"
+#include "network/http_server.h"
+#include "bacnet/bacnet_client.h"
+#include "bacnet/bacnet_discovery.h"
 #ifdef CONFIG_CUSTOM_ANALOG_OUTPUT
 #include "analog_output.h"
 #endif

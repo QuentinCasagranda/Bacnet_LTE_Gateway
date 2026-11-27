@@ -4,7 +4,8 @@
 #include <errno.h>
 #include <stdbool.h>
 #include "bacnet/basic/object/schedule.h"
-#include "Schedules_operations.h"
+
+#include "bacnet/schedules_operations.h"
 
 static int Schedule_Weekly_Schedule_add(uint32_t object_instance, unsigned array_index, const BACNET_TIME_VALUE* entries);
 

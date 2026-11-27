@@ -11,8 +11,8 @@
 #include <stdlib.h>
 
 #include "main.h"
-#include "gpios.h"
-#include "Schedules_operations.h"
+#include "hardware/gpios.h"
+#include "bacnet/schedules_operations.h"
 #ifdef CONFIG_CUSTOM_ANALOG_OUTPUT
 #include "analog_output.h"
 #endif

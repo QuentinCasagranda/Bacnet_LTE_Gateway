@@ -9,7 +9,7 @@ project(Gateway_bacnet)
 # option to use http services
 option(INCLUDE_HTML_CONTENT "Include the HTML content" ON)
 
-FILE(GLOB app_sources src/*.c)
+FILE(GLOB_RECURSE app_sources src/*.c)
 target_sources(app PRIVATE ${app_sources})
 
 
@@ -18,7 +18,7 @@ set(gen_dir ${ZEPHYR_BINARY_DIR}/include/generated/)
 
 target_link_libraries(app PRIVATE zephyr_interface zephyr)
 
-zephyr_linker_sources(SECTIONS sections-rom.ld)
+zephyr_linker_sources(SECTIONS linker/sections-rom.ld)
 zephyr_linker_section(
   NAME http_resource_desc_http_service
   KVMA RAM_REGION GROUP RODATA_REGION
@@ -30,10 +30,10 @@ foreach(web_resource
   main.js
 )
   generate_inc_file_for_target(app
-    static_http_server_resources/${web_resource}
+    web/${web_resource}
     ${gen_dir}/${web_resource}.gz.inc
     --gzip
   )
 endforeach()
 
-target_include_directories(app PUBLIC ./inc)
+target_include_directories(app PUBLIC ./src)

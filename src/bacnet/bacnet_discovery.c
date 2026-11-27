@@ -11,8 +11,9 @@
 #include "bacnet/basic/binding/address.h"
 #include "bacnet/basic/services.h"
 #include "bacnet/basic/tsm/tsm.h"
-#include "bacnet_discovery.h"
 #include "bacnet/basic/services.h"
+
+#include "bacnet/bacnet_discovery.h"
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(bacnet_discovery);
