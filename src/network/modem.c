@@ -174,7 +174,6 @@ void modem_set_apn(int cid, const char *apn)
     char response[128] = {0};
     int len = 0;
 
-    // Build the command, example: AT+CGDCONT=1,"IP","iot.1nce.net"
     snprintf(command, sizeof(command), "AT+CGDCONT=%d,\"IP\",\"%s\"", cid, apn);
 
     // Empty the UART
@@ -215,38 +214,6 @@ void modem_set_apn(int cid, const char *apn)
     {
         // Print error
         LOG_ERR("No message received");
-    }
-}
-void modem_network_register(void)
-{
-    // Private(s) variables declaration
-	char response[128] = {0};
-	int len = 0 ;
-
-	// Empty the UART
-    modem_flush();
-
-	// Send the command to see if the sim as an operator
-    modem_send_at("AT+COPS?");
-    k_msleep(200);
-
-    // Get the repsonse
-    len = modem_read_response(response, sizeof(response));
-
-    // If a message is received
-    if (len > 0)
-	{
-        // Check if the modem accepted the command
-        if (strstr(response, "OK") != NULL)
-        {
-            // Print info
-            LOG_INF("Opérateur OK");
-        }
-        else
-        {
-            // Print error
-            LOG_ERR("Impossible d'avoir accès a l'operateur");
-        }
     }
 }
 
@@ -375,6 +342,46 @@ int modem_get_ip(char *ip, size_t size)
     return ret;
 }
 
+// Ask the modem to switch to data mode (PPP)
+void modem_start_ppp(void)
+{
+    // Private(s) variables declaration
+    char response[128] = {0};
+    int len = 0;
+
+    // Empty the UART
+    modem_flush();
+
+    // Dial the data profile 1
+    modem_send_at("ATD*99***1#");
+    k_msleep(3000);
+
+    // Get the response
+    len = modem_read_response(response, sizeof(response));
+
+    if (len > 0)
+    {
+        if (strstr(response, "CONNECT") != NULL)
+        {
+            // The modem is now in data mode
+            LOG_INF("PPP: modem in data mode (CONNECT)");
+        }
+        else if (strstr(response, "NO CARRIER") != NULL ||
+                 strstr(response, "ERROR") != NULL)
+        {
+            LOG_ERR("PPP refused: %s", response);
+        }
+        else
+        {
+            LOG_WRN("Unexpected response: %s", response);
+        }
+    }
+    else
+    {
+        LOG_ERR("No message received");
+    }
+}
+
 // task cauldron just to check if modem 4G function work
 void modem_task(void *p1, void *p2, void *p3)
 {
@@ -387,17 +394,17 @@ void modem_task(void *p1, void *p2, void *p3)
     modem_sim_state();
     modem_set_apn(1, "iot.1nce.net");
 
-    modem_network_register();
-
     if (modem_wait_registered(40) == 0)
     {
         LOG_INF("Registered on the network");
     }
 
-if (modem_get_ip(ip, sizeof(ip)) == 0)
-{
-    LOG_INF("My IP is %s", ip);
-}
+    if (modem_get_ip(ip, sizeof(ip)) == 0)
+    {
+        LOG_INF("My IP is %s", ip);
+    }
+
+    modem_start_ppp();
 
     while (1)
 	{

@@ -20,12 +20,12 @@ void modem_sim_state(void);
 
 void modem_set_apn(int cid, const char *apn);
 
-void modem_network_register(void);
-
 int modem_get_registration(void);
 
 int modem_wait_registered(int max_tries);
 
 int modem_get_ip(char *ip, size_t size);
+
+void modem_start_ppp(void);
 
 #endif
