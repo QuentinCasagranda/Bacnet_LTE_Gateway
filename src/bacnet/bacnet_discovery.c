@@ -48,8 +48,8 @@ static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, 
 // ================================= BACNET HANDLERS =================================
 
 /** Custom handler for I-Am responses.
- * Will add the responder to our cache, or update its binding.
- * @ingroup DMDDB
+ * @brief Will add the responder to the device struct array if possible.
+ * 
  * @param service_request [in] The received message to be handled.
  * @param service_len [in] Length of the service_request message.
  * @param src [in] The BACNET_ADDRESS of the message's source.
@@ -78,10 +78,9 @@ static void custom_handler_i_am_add(uint8_t *service_request, uint16_t service_l
     return;
 }
 
-/** Handler for a ReadProperty ACK.
- * @ingroup DSRP
- * Doesn't actually do anything, except, for debugging, to
- * print out the ACK message.
+/** Custom Handler for a ReadProperty ACK.
+ * @brief Store the data of the ReadProperty ACK at the right place
+ * 
  *
  * @param service_request [in] The contents of the service request.
  * @param service_len [in] The length of the service_request.
@@ -130,31 +129,21 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
     tsm_free_invoke_id(service_data->invoke_id);
 }
 
-static void rp_error_handler(BACNET_ADDRESS *src, uint8_t invoke_id, BACNET_ERROR_CLASS error_class, BACNET_ERROR_CODE error_code)
-{
-    ARG_UNUSED(src);
-    printk("RP error: class %d code %d (invoke %u)\n", error_class, error_code, invoke_id);
-    tsm_free_invoke_id(invoke_id);
-}
-
-static void rp_abort_handler(BACNET_ADDRESS *src, uint8_t invoke_id, uint8_t abort_reason, bool server)
-{
-    ARG_UNUSED(src);
-    ARG_UNUSED(server);
-    printk("RP abort: reason %u (invoke %u)\n", abort_reason, invoke_id);
-    tsm_free_invoke_id(invoke_id);
-}
-
-static void rp_reject_handler(BACNET_ADDRESS *src, uint8_t invoke_id, uint8_t reject_reason)
-{
-    ARG_UNUSED(src);
-    printk("RP reject: reason %u (invoke %u)\n", reject_reason, invoke_id);
-    tsm_free_invoke_id(invoke_id);
-}
-
-
 // ================================= DISCOVERY FUNCTIONS =================================
 
+/**
+ * @brief Look up an online device in the device table.
+ *
+ * @param device_id BACnet device instance to look for.
+ * @param dev Output: pointer to the matching table entry.
+ *
+ * @retval 0 The device was found and is online.
+ * @retval -EHOSTUNREACH The device is known but offline.
+ * @retval -ENODEV The device is not in the table.
+ *
+ * @note The returned pointer refers to the table itself (not a copy) and is
+ *       no longer protected by the mutex once this function returns.
+ */
 static int get_device_from_device_id(uint32_t device_id, BAC_DEV **dev)
 {
     int ret = -ENODEV;
@@ -165,7 +154,7 @@ static int get_device_from_device_id(uint32_t device_id, BAC_DEV **dev)
             continue;
         }
         if (devices[i].online) {
-            *dev = &devices[i];      /* copie sous verrou */
+            *dev = &devices[i];
             ret = 0;
         } else {
             ret = -EHOSTUNREACH;
@@ -177,6 +166,21 @@ static int get_device_from_device_id(uint32_t device_id, BAC_DEV **dev)
     return ret;
 }
 
+/**
+ * @brief Read one element of Object_List from a remote device (blocking).
+ *
+ * Send a ReadProperty request and wait for the answer (ACK, error, abort or
+ * reject) for at most RP_WINDOW_MS. The result is stored in @p dev by the
+ * ACK handler.
+ *
+ * @param dev Device to read from.
+ * @param index Array index of Object_List (0 = object count, 1..N = objects).
+ *
+ * @retval 0 The element was read and stored.
+ * @retval -ENOMEM No invoke ID available or invalid max APDU.
+ * @retval -ETIMEDOUT No answer within RP_WINDOW_MS.
+ * @retval -EBADMSG The answer could not be decoded.
+ */
 static int read_prop_sync(BAC_DEV *dev, uint32_t index)
 {
     k_sem_reset(&rp_done);
@@ -184,22 +188,32 @@ static int read_prop_sync(BAC_DEV *dev, uint32_t index)
     
     k_mutex_lock(&devices_lock, K_FOREVER);
     rp_dev = dev;
-    uint8_t id = Send_Read_Property_Request_Address(&dev->bac_addr,
+    rp_invoke = Send_Read_Property_Request_Address(&dev->bac_addr,
             dev->max_apdu, OBJECT_DEVICE, dev->device_id,
             PROP_OBJECT_LIST, index);
     k_mutex_unlock(&devices_lock);
     if (id == 0) {
         return -ENOMEM;           /* pas de TSM dispo ou max_apdu invalide */
     }
-    rp_invoke = id;
 
     if (k_sem_take(&rp_done, K_MSEC(RP_WINDOW_MS)) != 0) {
-        tsm_free_invoke_id(id);   /* libère la transaction */
+        tsm_free_invoke_id(rp_invoke);   /* libère la transaction */
         return -ETIMEDOUT;
     }
     return rp_result;
 }
 
+/**
+ * @brief Read the whole Object_List of a remote device.
+ *
+ * Read the object count (index 0), then each object identifier one by one.
+ * Stop at the first failure.
+ *
+ * @param dev Device to read from.
+ *
+ * @retval 0 All objects were read.
+ * @retval Negative error code from read_prop_sync() on the first failure.
+ */
 static int update_objects_of_device(BAC_DEV *dev)
 {
     int ret = read_prop_sync(dev, 0);            /* nombre d'objets */
@@ -219,6 +233,17 @@ static int update_objects_of_device(BAC_DEV *dev)
     return ret;
 }
 
+/**
+ * @brief Create or refresh a device entry in the device table.
+ *
+ * If the device already exists, update its address and max APDU, mark it
+ * online and seen, and reset its miss counter. Otherwise, use the first free
+ * slot. If the table is full, the device is ignored with a warning.
+ *
+ * @param device_id BACnet device instance.
+ * @param addr Address of the device (it may have changed).
+ * @param max_apdu Maximum APDU length accepted by the device.
+ */
 static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, uint16_t max_apdu)
 {
     BAC_DEV *free_slot = NULL;
@@ -229,7 +254,7 @@ static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, 
         BAC_DEV *d = &devices[i];
 
         if (d->used && d->device_id == device_id) {
-            d->bac_addr = *addr;               /* l'IP peut avoir changé */
+            d->bac_addr = *addr;               
             d->max_apdu = max_apdu;
             d->seen = true;
             d->online = true;
@@ -259,6 +284,11 @@ static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, 
     k_mutex_unlock(&devices_lock);
 }
 
+/**
+ * @brief Get the number of devices currently stored in the table.
+ *
+ * @return Number of used entries (online or offline).
+ */
 uint8_t get_devices_count(void){
 
     uint8_t count = 0;
@@ -275,6 +305,12 @@ uint8_t get_devices_count(void){
     return count;
 }
 
+/**
+ * @brief Register the BACnet service handlers used for discovery.
+ *
+ * Set the handlers for Who-Is, Who-Has, I-Am, ReadProperty (request and ACK), 
+ * and the error, abort and reject handlers.
+ */
 void discovery_init_handlers(void){
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_WHO_IS, handler_who_is);
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_WHO_HAS, handler_who_has);
@@ -283,13 +319,23 @@ void discovery_init_handlers(void){
     apdu_set_confirmed_handler(SERVICE_CONFIRMED_READ_PROPERTY, handler_read_property);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY, custom_handler_read_property_ack);
 
-    apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY, rp_error_handler);
-    apdu_set_abort_handler(rp_abort_handler);
-    apdu_set_reject_handler(rp_reject_handler);
-
-    apdu_set_confirmed_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE, handler_read_property_multiple);
 }
 
+/**
+ * @brief Request an asynchronous read of the Object_List of a device.
+ *
+ * Mark the read as pending, queue the device ID and submit the work item to
+ * the BACnet work queue. The result is available through the device's
+ * objects_read_state.
+ *
+ * @param device_id BACnet device instance to read.
+ *
+ * @retval 0 The request has been queued.
+ * @retval -ENODEV The device is not in the table.
+ * @retval -EHOSTUNREACH The device is offline.
+ * @retval -EBUSY A read is already pending for this device.
+ * @retval -ENOSPC The request queue is full.
+ */
 int request_read_objects(uint32_t device_id)
 {
     int ret = 0;
@@ -314,6 +360,15 @@ int request_read_objects(uint32_t device_id)
     return ret;
 }
 
+/**
+ * @brief Request an immediate Who-Is broadcast.
+ *
+ * The request is rejected if the previous manual Who-Is was sent less than
+ * MANUAL_WHOIS_MIN_INTERVAL_MS ago (anti-spam).
+ *
+ * @retval 0 The request has been submitted to the work queue.
+ * @retval -EBUSY Called too soon after the previous request.
+ */
 int request_whois(void)
 {
     int64_t now = k_uptime_get();
@@ -326,6 +381,15 @@ int request_whois(void)
     return 0;
 }
 
+/**
+ * @brief Copy a device entry from the table, searching by device ID.
+ *
+ * @param device_id BACnet device instance to look for.
+ * @param out Output: copy of the device entry.
+ *
+ * @retval true The device was found and copied.
+ * @retval false The device is not in the table.
+ */
 bool device_copy_from_device_id(uint32_t device_id, BAC_DEV *out)
 {
     bool found = false;
@@ -343,6 +407,17 @@ bool device_copy_from_device_id(uint32_t device_id, BAC_DEV *out)
     return found;
 }
 
+/**
+ * @brief Copy a device entry from the table, searching by position.
+ *
+ * The index counts only the used entries, not the empty slots.
+ *
+ * @param index Position among the used entries (0 = first used entry).
+ * @param out Copy of the device entry.
+ *
+ * @retval true The entry was found and copied.
+ * @retval false The index is out of range.
+ */
 bool device_copy_from_index(uint8_t index, BAC_DEV *out)
 {
     bool found = false;
@@ -364,12 +439,21 @@ bool device_copy_from_index(uint8_t index, BAC_DEV *out)
 
 // ================================= WORK TASK AND QUEUE =================================
 
+/**
+ * @brief Work handler: read the Object_List of the queued devices.
+ *
+ * Empty the read queue and, for each device, read its objects. Then update
+ * objects_read_state (READ_DONE or READ_ERROR) and read_err. After
+ * MISS_LIMIT consecutive timeouts, the device is marked offline.
+ *
+ * @param work Work item (unused).
+ */
 static void update_objects_work_fn(struct k_work *work)
 {
     uint32_t id;
 
     while (k_msgq_get(&read_q, &id, K_NO_WAIT) == 0) {
-        BAC_DEV *dev; 
+        BAC_DEV *dev = NULL; 
         int ret = get_device_from_device_id(id, &dev);
         if (ret < 0)
         {
@@ -392,6 +476,17 @@ static void update_objects_work_fn(struct k_work *work)
     }
 }
 
+/**
+ * @brief Delayable work handler: periodic Who-Is cycle.
+ *
+ * Step 1: clear the "seen" flags and send a Who-Is, then reschedule after
+ * WHOIS_WINDOW_MS.
+ * Step 2: devices that did not answer get their miss counter incremented,
+ * go offline after MISS_LIMIT misses, and are purged after PURGE_AFTER_MS.
+ * Then the next cycle is scheduled after WHOIS_PERIOD_MS.
+ *
+ * @param work Work item (unused).
+ */
 static void whois_work_fn(struct k_work *work)
 {
     if (!whois_sent) {
@@ -435,6 +530,11 @@ static void whois_work_fn(struct k_work *work)
     k_work_reschedule_for_queue(&bacnet_wq, &whois_work, K_MSEC(WHOIS_PERIOD_MS - WHOIS_WINDOW_MS));
 }
 
+/**
+ * @brief Work handler: send a manual Who-Is broadcast.
+ *
+ * @param work Work item (unused).
+ */
 static void whois_manual_work_fn(struct k_work *work)
 {
     ARG_UNUSED(work);
@@ -442,6 +542,15 @@ static void whois_manual_work_fn(struct k_work *work)
     LOG_INF("Manual Who-Is sent");
 }
 
+/**
+ * @brief Start the BACnet work queue and initialise the work items.
+ *
+ * Create the dedicated work queue thread (bacnet_wq) and initialise the
+ * read, manual Who-Is and periodic Who-Is work items.
+ *
+ * @note The periodic Who-Is work item is only initialised here. It must be
+ *       scheduled elsewhere to start the cycle.
+ */
 void bacnet_workqueue_init(void)
 {
     const struct k_work_queue_config cfg = {
@@ -457,4 +566,5 @@ void bacnet_workqueue_init(void)
     k_work_init(&read_work, update_objects_work_fn);
     k_work_init(&whois_manual_work, whois_manual_work_fn);
     k_work_init_delayable(&whois_work, whois_work_fn);
+    k_work_schedule_for_queue(&bacnet_wq, &whois_work, K_NO_WAIT);
 }

@@ -1,134 +1,86 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <script src="main.js"></script>
-    <title>Zephyr HTTP Server</title>
-    <style>
-        body {
-            margin: 0;
-            padding: 16px;
-            font-family: sans-serif;
-            line-height: 1.4;
-        }
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BACnet Gateway</title>
+<script src="main.js" defer></script>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f5f6f7; --surface: #fff; --text: #1b2227; --muted: #66727c;
+  --line: #d8dde1; --accent: #0b6e8a; --accent-bg: #e3f1f5; --ok: #1d7a46;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14181b; --surface: #1c2226; --text: #e6eaed; --muted: #8d9aa4;
+    --line: #2f383e; --accent: #5cc0dc; --accent-bg: #1a2e35; --ok: #5cc98a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 760px; margin: 0 auto; }
+h1 { font-size: 1.4rem; margin: 0 0 4px; }
+h2 { font-size: 1.05rem; margin: 28px 0 8px; }
+p { margin: 0 0 12px; color: var(--muted); }
+button, input { font: inherit; color: inherit; }
+button { padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:focus-visible, summary:focus-visible, input:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type=search] { flex: 1; min-width: 140px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 
-        h1,
-        h4 {
-            margin: 0 0 8px;
-        }
+/* Appareils : une liste déroulante par device */
+.device { background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; margin-bottom: 8px; }
+.device > summary { display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  cursor: pointer; list-style: none; }
+.device > summary::-webkit-details-marker { display: none; }
+.device > summary::before { content: ""; width: 7px; height: 7px; flex: none;
+  border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg); transition: transform .15s; }
+.device[open] > summary::before { transform: rotate(45deg); }
+.device .id { font-weight: 600; }
+.device .meta { color: var(--muted); font-size: .88rem; margin-left: auto; text-align: right; }
+.body { padding: 0 14px 14px; border-top: 1px solid var(--line); }
+.status { color: var(--muted); padding: 12px 0 0; font-size: .9rem; }
 
-        p {
-            margin: 0 0 12px;
-        }
-
-        input[type="button"] {
-            width: 100%;
-            padding: 12px;
-            margin: 0 0 8px;
-            font: inherit;
-        }
-
-        table {
-            width: auto;
-            border-collapse: collapse;
-            font-size: 0.95rem;
-        }
-
-        tbody {
-            border: 1px solid #000000;
-        }
-
-        tr {
-            border-bottom: 1px solid #ddd
-        }
-        tr:last-child{
-            border-bottom:  1px solid #000;
-        }
-
-        th:last-child{
-            border-right: none;
-        }
-        td:last-child{
-            border-right: none;
-        }
-
-        th {
-            padding: 6px;
-            border-right: 1px solid #ddd;
-            border-top: 1px solid #000000;
-            border-bottom: 1px solid #ddd;
-        }
-
-        td {
-            padding: 6px 0;
-            text-align: center;
-            vertical-align: top;
-            border-right: 1px solid #ddd;
-        }
-
-        td:last-child {
-            text-align: center;
-            padding-left: 12px;
-            white-space: nowrap;
-        }
-
-        .dropdown-toggle {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            color: #222;
-        }
-
-        .arrow {
-            transition: transform 0.2s ease;
-        }
-
-        .dropdown-toggle[aria-expanded="true"] .arrow {
-            transform: rotate(180deg);
-        }
-
-        .objects-row > td {
-            padding: 0;            /* retire le décalage visible à gauche */
-        }
-
-        .objects-table {
-            width: 100%;           /* prend toute la largeur de la cellule */
-            border-collapse: collapse;
-            table-layout: fixed;   /* optionnel : colonnes de largeur égale */
-        }
-
-        .objects-table th,
-        .objects-table td {
-            text-align: center;
-        }
-
-    </style>
+/* Objets groupés par type */
+.group { display: grid; grid-template-columns: 11rem 1fr; gap: 6px 12px;
+  padding: 10px 0; border-bottom: 1px solid var(--line); }
+.group:last-child { border-bottom: 0; padding-bottom: 0; }
+.group .type { font-weight: 500; }
+.group .type small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { padding: 1px 8px; border-radius: 10px; background: var(--accent-bg);
+  color: var(--accent); font-size: .85rem; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .group { grid-template-columns: 1fr; } }
+.empty { color: var(--muted); padding: 16px; border: 1px dashed var(--line); border-radius: 8px; }
+#uptime { font-variant-numeric: tabular-nums; }
+</style>
 </head>
 <body>
-    <h1>Welcome to Zephyr HTTP Server!</h1>
-    <p>This is a simple HTML file.</p>
+<main>
+  <h1>BACnet Gateway</h1>
+  <p id="uptime">Uptime : …</p>
 
-    <h4>LED Control</h4>
-    <p>The buttons below toggle the LED on the board, or print a message to the console if the board does not have an LED. This demonstrates dynamic handling of a POST request.</p>
-    <input id="led_on" type="button" value="LED off">
-    <input id="led_off" type="button" value="LED on">
+  <h2>LED</h2>
+  <div class="row">
+    <button id="led_on" type="button">Allumer</button>
+    <button id="led_off" type="button">Éteindre</button>
+  </div>
 
-    <h4>bacnet objects</h4>
-    <p>Below is the network devices</p>
-    <input id="refresh_bacnet" type="button" value="refresh"> <input id="send_whois" type="button" value="whois">
-    <table>
-        <tbody id="bacnet">
-            <tr>
-                <th>device ID</th>
-                <th>max APDU</th>
-                <th>network</th>
-                <th>objects</th>
-            </tr>
-        </tbody>
-    </table>
-    <h4>Uptime Counter</h4>
-    <p>Below is the device uptime. This demonstrates dynamic handling of a GET request</p>
-    <p id="uptime"></p>
+  <h2>Appareils BACnet</h2>
+  <div class="row">
+    <input id="filter" type="search" placeholder="Filtrer par device ID" aria-label="Filtrer par device ID">
+    <button id="refresh_bacnet" type="button">Actualiser</button>
+    <button id="send_whois" type="button">Who-Is</button>
+  </div>
+  <div id="bacnet"><div class="empty">Aucun appareil. Lancez un Who-Is.</div></div>
+</main>
 </body>
 </html>
