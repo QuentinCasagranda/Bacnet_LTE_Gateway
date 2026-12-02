@@ -6,6 +6,8 @@
 #define MAX_OBJECTS 64
 #define MAX_DEVICES 10
 
+#define RP_NO_INVOKE 0
+
 #define BACNET_WQ_STACK_SIZE 5120
 #define BACNET_WQ_PRIORITY   5
 

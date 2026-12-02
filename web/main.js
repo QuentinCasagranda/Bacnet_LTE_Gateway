@@ -1,187 +1,138 @@
-/*
- * Copyright (c) 2024, Witekio
- *
- * SPDX-License-Identifier: Apache-2.0
- */
+/* Etat côté navigateur */
+const openDevices = new Set();      // devices dépliés (conservés lors d'un refresh)
+const objectsCache = new Map();     // device_id -> liste d'objets déjà reçue
+let devicesCache = [];
 
-
-async function fetchUptime()
-{
-	try {
-		const response = await fetch("/uptime");
-		if (!response.ok) {
-			throw new Error(`Response status: ${response.status}`);
-		}
-
-		const json = await response.json();
-		const uptime = document.getElementById("uptime");
-		uptime.innerHTML = "Uptime: " + json + " milliseconds"
-	} catch (error) {
-		console.error(error.message);
-	}
+/* Petit helper : crée un élément sans jamais passer par innerHTML */
+function el(tag, props = {}, ...children) {
+	const node = Object.assign(document.createElement(tag), props);
+	node.append(...children);
+	return node;
 }
 
-async function fetchBacnetDevices()
-{
-	try {
-		const response = await fetch("/bacnet");
-		if (!response.ok) {
-			throw new Error(`Response status: ${response.status}`);
-		}
-
-		const json = await response.json();
-		const bacnet_table = document.getElementById("bacnet");
-		bacnet_table.innerHTML = `<tr>
-                <th>device ID</th>
-                <th>max APDU</th>
-                <th>network</th>
-                <th>objects</th>
-            </tr>`
-		json.forEach(element => {
-			const device_id = element.device_id;
-			const max_apdu = element.max_apdu;
-			const network = element.network;
-			let html = `<tr>
-            				<td>${device_id}</td>
-            				<td>${max_apdu}</td>
-            				<td>${network}</td>
-							<td>
-								<button id="${device_id}" class="dropdown-toggle">
-  								<svg class="arrow" width="12" height="8" viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    								<path d="M1 1.5L6 6.5L11 1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  								</svg>
-								</button>
-							</td>
-        				</tr>`;
-			bacnet_table.insertAdjacentHTML("beforeend", html);
-			const btn = document.getElementById(`${device_id}`);
-			btn.addEventListener("click", (e) => {
-				postDevice(device_id);
-				const tablerow = e.currentTarget.closest("tr");
-				fetchDeviceObject(device_id, tablerow);
-			});
-		});
-	} catch (error) {
-		console.error(error.message);
-	}
+async function api(url, options) {
+	const response = await fetch(url, options);
+	if (!response.ok) throw new Error(`${url} -> ${response.status}`);
+	return response;
 }
 
-async function fetchDeviceObject(device_id, tablerow)
-{
+/* ---------- Uptime ---------- */
+async function fetchUptime() {
 	try {
-		const response = await fetch("/bacnet/objects?device_id=" + device_id, {method : "GET"});
-		if (!response.ok) {
-			throw new Error(`Response status: ${response.status}`);
-		}
+		const ms = await (await api("/uptime")).json();
+		const s = Math.floor(ms / 1000);
+		const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+		document.getElementById("uptime").textContent =
+			`Uptime : ${h} h ${String(m).padStart(2, "0")} min ${String(s % 60).padStart(2, "0")} s`;
+	} catch (e) { console.error(e.message); }
+}
 
-		const json = await response.json();
-		const oldtablerow = document.getElementById(device_id +"_objects");
-		if (oldtablerow) {
-			oldtablerow.remove();
+/* ---------- Objets d'un device ---------- */
+function renderObjects(body, objects) {
+	body.replaceChildren();
+	if (!objects.length) {
+		body.append(el("div", { className: "status" }, "Aucun objet lu pour le moment."));
+		return;
+	}
+	/* regroupe par type : { "analog-input": [0, 1, 2], ... } */
+	const groups = {};
+	objects.forEach(o => (groups[o.object_type] ??= []).push(o.object_instance));
+
+	Object.keys(groups).sort().forEach(type => {
+		const chips = el("div", { className: "chips" },
+			...groups[type].sort((a, b) => a - b).map(n => el("span", { className: "chip" }, String(n))));
+		body.append(el("div", { className: "group" },
+			el("div", { className: "type" }, type, el("small", {}, `(${groups[type].length})`)),
+			chips));
+	});
+}
+
+/* Le serveur lit les objets en tâche de fond : on interroge jusqu'à avoir une liste */
+async function loadObjects(deviceId, body) {
+	body.replaceChildren(el("div", { className: "status" }, "Lecture des objets…"));
+	try { await api("/bacnet/read", { method: "POST", body: JSON.stringify({ device_id: deviceId }) }); }
+	catch (e) { console.error(e.message); }
+
+	for (let attempt = 0; attempt < 10; attempt++) {
+		await new Promise(r => setTimeout(r, 1000));
+		try {
+			const objects = await (await api(`/bacnet/objects?device_id=${deviceId}`)).json();
+			if (objects.length) {
+				objectsCache.set(deviceId, objects);
+				renderObjects(body, objects);
+				return;
 			}
-		const newtablerow = document.createElement("tr");
-		newtablerow.classList = "objects-row";
-		newtablerow.id = device_id +"_objects";
-		const tabledata = document.createElement("td");
-		tabledata.colSpan = 4;
-		const tablebody = document.createElement("tbody");
-		const table = document.createElement("table");
-		table.classList = "objects-table";
-		table.style = "width : max"
-		tablebody.innerHTML = `<tr>
-								<th>Object Type</th>
-								<th>Object Instance</th>
-            				   </tr>`;
-		table.appendChild(tablebody);
-		newtablerow.appendChild(tabledata);
-		tabledata.appendChild(table);
-
-
-		json.forEach(element => {
-			const object_type = element.object_type;
-			const object_instance = element.object_instance;
-			let html = `<tr>
-            				<td>${object_type}</td>
-            				<td>${object_instance}</td>
-        				</tr>`;
-			tablebody.insertAdjacentHTML("beforeend",html);
-			});
-		tablerow.after(newtablerow);
-	} catch (error) {
-		console.error(error.message);
+		} catch (e) { console.error(e.message); }
 	}
+	body.replaceChildren(el("div", { className: "status" }, "Pas de réponse de l'appareil."));
 }
 
-async function postLed(state)
-{
-	try {
-		const payload = JSON.stringify({"led_num" : 0, "led_state" : state});
+/* ---------- Liste des devices ---------- */
+function renderDevices() {
+	const container = document.getElementById("bacnet");
+	const filter = document.getElementById("filter").value.trim();
+	const list = devicesCache.filter(d => String(d.device_id).includes(filter));
 
-		const response = await fetch("/led", {method : "POST", body : payload});
-		if (!response.ok) {
-			throw new Error(`Response status: ${response.status}`);
+	if (!list.length) {
+		container.replaceChildren(el("div", { className: "empty" },
+			devicesCache.length ? "Aucun appareil ne correspond au filtre." : "Aucun appareil. Lancez un Who-Is."));
+		return;
+	}
+
+	container.replaceChildren(...list.map(d => {
+		const body = el("div", { className: "body" });
+		const details = el("details", { className: "device" },
+			el("summary", {},
+				el("span", { className: "id" }, `Device ${d.device_id}`),
+				el("span", { className: "meta" }, `réseau ${d.network} · APDU ${d.max_apdu}`)),
+			body);
+
+		if (openDevices.has(d.device_id)) {          // restaure l'état après un refresh
+			details.open = true;
+			if (objectsCache.has(d.device_id)) renderObjects(body, objectsCache.get(d.device_id));
 		}
-	} catch (error) {
-		console.error(error.message);
-	}
+		details.addEventListener("toggle", () => {
+			if (details.open) {
+				openDevices.add(d.device_id);
+				loadObjects(d.device_id, body);
+			} else {
+				openDevices.delete(d.device_id);
+			}
+		});
+		return details;
+	}));
 }
 
-async function postDevice(device_id)
-{
+async function fetchBacnetDevices() {
 	try {
-		const payload = JSON.stringify({"device_id" : device_id });
-
-		const response = await fetch("/bacnet/read", {method : "POST", body : payload});
-		if (!response.ok) {
-			throw new Error(`Response status: ${response.status}`);
-		}
-	} catch (error) {
-		console.error(error.message);
-	}
+		devicesCache = await (await api("/bacnet")).json();
+		renderDevices();
+	} catch (e) { console.error(e.message); }
 }
 
-async function postWhois()
-{
+/* ---------- Commandes ---------- */
+async function postLed(state) {
 	try {
-		
-		const response = await fetch("/bacnet/whois", {method : "POST"});
-		if (!response.ok) {
-			throw new Error(`Response status: ${response.status}`);
-		}
-	} catch (error) {
-		console.error(error.message);
-	}
+		await api("/led", { method: "POST", body: JSON.stringify({ led_num: 0, led_state: state }) });
+	} catch (e) { console.error(e.message); }
 }
 
-window.addEventListener("DOMContentLoaded", (ev) => {
-	/* Fetch the uptime once per second */
+async function postWhois() {
+	try {
+		await api("/bacnet/whois", { method: "POST" });
+		setTimeout(fetchBacnetDevices, 6000);   // laisse le temps aux I-Am d'arriver
+	} catch (e) { console.error(e.message); }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+	document.getElementById("led_on").addEventListener("click", () => postLed(true));
+	document.getElementById("led_off").addEventListener("click", () => postLed(false));
+	document.getElementById("refresh_bacnet").addEventListener("click", fetchBacnetDevices);
+	document.getElementById("send_whois").addEventListener("click", postWhois);
+	document.getElementById("filter").addEventListener("input", renderDevices);
+
+	fetchUptime();
+	fetchBacnetDevices();
 	setInterval(fetchUptime, 1000);
-	setInterval(fetchBacnetDevices, 10*60*1000);
-
-
-	/* POST to the LED endpoint when the buttons are pressed */
-	const led_on_btn = document.getElementById("led_on");
-	led_on_btn.addEventListener("click", (event) => {
-		console.log("led_on clicked");
-		postLed(true);
-	})
-
-	const led_off_btn = document.getElementById("led_off");
-	led_off_btn.addEventListener("click", (event) => {
-		console.log("led_off clicked");
-		postLed(false);
-	})
-	
-	const refresh_btn = document.getElementById("refresh_bacnet");
-	refresh_btn.addEventListener("click", (event) => {
-		console.log("refresh");
-		fetchBacnetDevices();
-	})
-
-	const whois_btn = document.getElementById("send_whois");
-	whois_btn.addEventListener("click", (event) => {
-		console.log("send whois");
-		postWhois();
-	})
-
-})
+	setInterval(fetchBacnetDevices, 30 * 1000);
+});
