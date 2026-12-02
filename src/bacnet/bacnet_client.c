@@ -24,6 +24,12 @@
 
 #include "bacnet/bacnet_client.h"
 
+// ================================= BACNET HANDLERS =================================
+
+
+// ================================= CLIENT FUNCTIONS =================================
+
+
 /**
  * @brief Register the BACnet service handlers used for client purposes.
  *
@@ -33,7 +39,6 @@
 void client_init_handlers(void){
     apdu_set_unrecognized_service_handler_handler(handler_unrecognized_service);
 
-    
-    apdu_set_confirmed_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE, handler_read_property_multiple);
+
     apdu_set_confirmed_handler(SERVICE_CONFIRMED_DEVICE_COMMUNICATION_CONTROL, handler_device_communication_control);
 }

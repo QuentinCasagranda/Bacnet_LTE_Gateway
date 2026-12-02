@@ -12,14 +12,15 @@
 #include "bacnet/basic/services.h"
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/basic/services.h"
-#include "bacnet\bactext.h"
+#include "bacnet/bactext.h"
 #include "bacnet/bacnet_discovery.h"
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(bacnet_discovery);
 
-// ========== DEVICE STORAGE ========== 
+// ========== DEVICE AND OBJECT STORAGE ========== 
 static BAC_DEV devices[MAX_DEVICES];
+static BAC_OBJ dev_objects[MAX_DEVICES][MAX_OBJECTS];
 static K_MUTEX_DEFINE(devices_lock);
 
 // ========== WORK AND QUEUES ========== 
@@ -46,10 +47,40 @@ static volatile uint32_t rp_count;    /* résultat de l'index 0 */
 static volatile uint8_t rp_invoke;    /* invoke ID attendu */
 static BAC_DEV *volatile rp_dev;
 
+/* Static PDU buffer: only the bacnet_wq thread sends RPM requests, so it is
+ * safe to share, and it keeps the work queue stack small. */
+static uint8_t rpm_pdu[MAX_PDU];
+
 
 static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, uint16_t max_apdu);
-
+static bool find_object_of_dev(BAC_DEV *dev, uint16_t type, uint32_t instance, BASIC_BAC_OBJ **object);
 // ================================= BACNET HANDLERS =================================
+
+/**
+ * @brief Complete the pending ReadProperty request, if the invoke ID matches.
+ *
+ * Store the result and wake up the thread waiting in read_prop_sync().
+ * Responses that do not belong to the pending request are ignored.
+ *
+ * @param invoke_id Invoke ID of the received response.
+ * @param result 0 on success, a negative errno value otherwise.
+ */
+static void rp_complete(uint8_t invoke_id, int result)
+{
+    bool match;
+
+    k_mutex_lock(&rp_lock, K_FOREVER);
+    match = (rp_invoke != RP_NO_INVOKE) && (invoke_id == rp_invoke);
+    if (match) {
+        rp_result = result;
+        rp_invoke = RP_NO_INVOKE;   /* a late duplicate is now ignored */
+    }
+    k_mutex_unlock(&rp_lock);
+
+    if (match) {
+        k_sem_give(&rp_done);       /* always last, once everything is stored */
+    }
+}
 
 /**
  * @brief Handle a received I-Am unconfirmed request.
@@ -129,8 +160,7 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
                 }
             }
         }
-        rp_result = result;
-        k_sem_give(&rp_done);   /* en dernier, une fois tout stocké */
+        rp_complete(service_data->invoke_id, result);
     }
     k_mutex_unlock(&rp_lock);
     
@@ -140,29 +170,42 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
     tsm_free_invoke_id(service_data->invoke_id);
 }
 
-/**
- * @brief Complete the pending ReadProperty request, if the invoke ID matches.
+/** Handler for a ReadPropertyMultiple ACK.
+ * For each read property, print out the ACK'd data for debugging,
+ * and free the request data items from linked property list.
  *
- * Store the result and wake up the thread waiting in read_prop_sync().
- * Responses that do not belong to the pending request are ignored.
- *
- * @param invoke_id Invoke ID of the received response.
- * @param result 0 on success, a negative errno value otherwise.
+ * @param service_request [in] The contents of the service request.
+ * @param service_len [in] The length of the service_request.
+ * @param src [in] BACNET_ADDRESS of the source of the message
+ * @param service_data [in] The BACNET_CONFIRMED_SERVICE_DATA information
+ *                          decoded from the APDU header of this message.
  */
-static void rp_complete(uint8_t invoke_id, int result)
+static void custom_handler_read_property_multiple_ack(uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src, BACNET_CONFIRMED_SERVICE_ACK_DATA *service_data)
 {
-    bool match;
+    int len = 0;
+    int result = -EBADMSG;
+    BACNET_READ_ACCESS_DATA *rpm_data;
 
-    k_mutex_lock(&rp_lock, K_FOREVER);
-    match = (rp_invoke != RP_NO_INVOKE) && (invoke_id == rp_invoke);
-    if (match) {
-        rp_result = result;
-        rp_invoke = RP_NO_INVOKE;   /* a late duplicate is now ignored */
-    }
-    k_mutex_unlock(&rp_lock);
+    (void)src;
+    (void)service_data;
 
-    if (match) {
-        k_sem_give(&rp_done);       /* always last, once everything is stored */
+    rpm_data = calloc(1, sizeof(BACNET_READ_ACCESS_DATA));
+    if (rpm_data) {
+        len = rpm_ack_decode_service_request(
+            service_request, service_len, rpm_data);
+        if (len > 0) {
+            while (rpm_data) {
+                rpm_ack_print_data(rpm_data);
+                rpm_data = rpm_data_free(rpm_data);
+            }
+            result = 0;
+        } else {
+            LOG_ERR("RPM Ack Malformed! Freeing memory...");
+            while (rpm_data) {
+                rpm_data = rpm_data_free(rpm_data);
+            }
+        }
+        rp_complete(service_data->invoke_id, result);
     }
 }
 
@@ -237,7 +280,7 @@ static void rp_reject_handler(BACNET_ADDRESS *src, uint8_t invoke_id, uint8_t re
  * @brief Look up an online device in the device table.
  *
  * @param device_id BACnet device instance to look for.
- * @param dev Output: pointer to the matching table entry.
+ * @param dev Pointer to the matching table entry.
  *
  * @retval 0 The device was found and is online.
  * @retval -EHOSTUNREACH The device is known but offline.
@@ -398,6 +441,48 @@ static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, 
 }
 
 /**
+ * @brief Give the object table of the device at the @a dev address.
+ *
+ *
+ * @param dev pointer to the device.
+ * @param object_table address of the pointer to the device object table.
+ *  
+ */
+static void get_objects_from_dev(BAC_DEV *dev, BASIC_BAC_OBJ **object_table)
+{
+    *object_table = dev_objects[(dev - devices)/sizeof(BAC_DEV)];
+}
+
+/**
+ * @brief Give the object with corresponding @a type and @a instance of 
+ * the the device at the @a dev address.
+ *
+ *
+ * @param dev pointer to the device.
+ * @param type type of the wanted object.
+ * @param instance instance of the wanted object.
+ * @param object adress of the pointer to the device object.
+ * 
+ * @return true if the object exist and false if not
+ */
+static bool find_object_of_dev(BAC_DEV *dev, uint16_t type, uint32_t instance, BASIC_BAC_OBJ **object)
+{
+    BASIC_BAC_OBJ *objs = NULL;
+    objects_of(dev, &objs);
+
+    k_mutex_lock(&devices_lock, K_FOREVER);
+    for (uint16_t i = 0; i < dev->object_count && i < MAX_OBJECTS; i++) {
+        if (objs[i].type == type && objs[i].instance == instance) {
+            *object = &objs[i];
+            k_mutex_unlock(&devices_lock);
+            return true 
+        }
+    }
+    k_mutex_unlock(&devices_lock);
+    return false;
+}
+
+/**
  * @brief Get the number of devices currently stored in the table.
  *
  * @return Number of used entries (online or offline).
@@ -432,9 +517,34 @@ void discovery_init_handlers(void){
     apdu_set_confirmed_handler(SERVICE_CONFIRMED_READ_PROPERTY, handler_read_property);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY, custom_handler_read_property_ack);
 
+
+    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE, custom_handler_read_property_multiple_ack);
+    apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE, rp_error_handler);
+
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY, rp_error_handler);
     apdu_set_abort_handler(rp_abort_handler);
     apdu_set_reject_handler(rp_reject_handler);
+}
+
+/**
+ * @brief Request an immediate Who-Is broadcast.
+ *
+ * The request is rejected if the previous manual Who-Is was sent less than
+ * MANUAL_WHOIS_MIN_INTERVAL_MS ago (anti-spam).
+ *
+ * @retval 0 The request has been submitted to the work queue.
+ * @retval -EBUSY Called too soon after the previous request.
+ */
+int request_whois(void)
+{
+    int64_t now = k_uptime_get();
+
+    if (now - last_manual_whois < MANUAL_WHOIS_MIN_INTERVAL_MS) {
+        return -EBUSY;                 /* anti-spam */
+    }
+    last_manual_whois = now;
+    k_work_submit_to_queue(&bacnet_wq, &whois_manual_work);
+    return 0;
 }
 
 /**
@@ -477,31 +587,75 @@ int request_read_objects(uint32_t device_id)
 }
 
 /**
- * @brief Request an immediate Who-Is broadcast.
+ * @brief Read Object_Name and Present_Value of one remote object (blocking).
  *
- * The request is rejected if the previous manual Who-Is was sent less than
- * MANUAL_WHOIS_MIN_INTERVAL_MS ago (anti-spam).
+ * Build a RPM request with two properties, send it, and wait for the
+ * answer (ACK, error, abort or reject) for at most RP_WINDOW_MS.
  *
- * @retval 0 The request has been submitted to the work queue.
- * @retval -EBUSY Called too soon after the previous request.
+ * @param dev Device to read from.
+ * @param type Object type to read.
+ * @param instance Object instance to read.
+ *
+ * @retval 0 The answer was received and decoded.
+ * @retval -ENOMEM No invoke ID available or request too big.
+ * @retval -ETIMEDOUT No answer within RP_WINDOW_MS.
  */
-int request_whois(void)
+static int read_rpm_sync(BAC_DEV *dev, BACNET_OBJECT_TYPE type, uint32_t instance)
 {
-    int64_t now = k_uptime_get();
+    uint8_t id;
 
-    if (now - last_manual_whois < MANUAL_WHOIS_MIN_INTERVAL_MS) {
-        return -EBUSY;                 /* anti-spam */
+    /* Property list: built from the last element to the first one */
+    BACNET_PROPERTY_REFERENCE prop_pv = {
+        .propertyIdentifier = PROP_PRESENT_VALUE,
+        .propertyArrayIndex = BACNET_ARRAY_ALL,
+        .next = NULL,
+    };
+    BACNET_PROPERTY_REFERENCE prop_name = {
+        .propertyIdentifier = PROP_OBJECT_NAME,
+        .propertyArrayIndex = BACNET_ARRAY_ALL,
+        .next = &prop_pv,
+    };
+    /* Object list: one object here, chain several with ->next to batch them */
+    BACNET_READ_ACCESS_DATA request = {
+        .object_type = type,
+        .object_instance = instance,
+        .listOfProperties = &prop_name,
+        .next = NULL,
+    };
+
+    k_sem_reset(&rp_done);
+
+    /* Send and store the invoke ID in one critical section, so a fast
+     * response cannot be handled before rp_invoke is set. */
+    k_mutex_lock(&rp_lock, K_FOREVER);
+    rp_result = -ETIMEDOUT;
+    k_mutex_lock(&devices_lock, K_FOREVER);
+    id = Send_Read_Property_Multiple_Request_Address(
+        &dev->bac_addr, dev->max_apdu, rpm_pdu, sizeof(rpm_pdu), &request);
+    k_mutex_unlock(&devices_lock);
+    rp_invoke = id;                 /* id == 0 means "send failed" */
+    k_mutex_unlock(&rp_lock);
+
+    if (id == 0) {
+        return -ENOMEM;
     }
-    last_manual_whois = now;
-    k_work_submit_to_queue(&bacnet_wq, &whois_manual_work);
-    return 0;
+
+    if (k_sem_take(&rp_done, K_MSEC(RP_WINDOW_MS)) != 0) {
+        k_mutex_lock(&rp_lock, K_FOREVER);
+        rp_invoke = RP_NO_INVOKE;   /* ignore any late response */
+        k_mutex_unlock(&rp_lock);
+        tsm_free_invoke_id(id);
+        return -ETIMEDOUT;
+    }
+
+    return rp_result;
 }
 
 /**
  * @brief Copy a device entry from the table, searching by device ID.
  *
  * @param device_id BACnet device instance to look for.
- * @param out Output: copy of the device entry.
+ * @param out copy of the device entry.
  *
  * @retval true The device was found and copied.
  * @retval false The device is not in the table.
@@ -577,7 +731,14 @@ static void update_objects_work_fn(struct k_work *work)
         }
 
         if (ret == 0) {  
-            ret = update_objects_of_device(dev);  
+            ret = update_objects_of_device(dev);
+            for (uint16_t i = 0; i < dev->object_count; i++) {
+            int rc = read_rpm_sync(dev, dev->objects[i].type, dev->objects[i].instance);
+            if (rc < 0) {
+                LOG_ERR("RPM failed on object %u: %d", i, rc);
+                break;
+            }
+    }  
         }
         
         k_mutex_lock(&devices_lock, K_FOREVER);

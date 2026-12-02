@@ -255,11 +255,11 @@ void wifi_task(void *p1, void *p2, void *p3)
 	ARGS_UNUSED(p3);
 
     wifi_connection();
-    wifi_hotspot_enable();
+    // wifi_hotspot_enable();
 
-    k_sleep(K_SECONDS(30));
-    wifi_set_power_mode(0);
-    wifi_disconnection();
+    // k_sleep(K_SECONDS(30));
+    // wifi_set_power_mode(0);
+    // wifi_disconnection();
 
     while (1) {
         // Gestion du Wi-Fi

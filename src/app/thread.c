@@ -22,7 +22,7 @@ LOG_MODULE_REGISTER(threads, LOG_LEVEL_DBG);
 
 // Threads creation
 K_THREAD_DEFINE(wifi_thread, WIFI_STACK_SIZE, wifi_task, NULL, NULL, NULL, 8, 0, 0);
-K_THREAD_DEFINE(modem_thread, MODEM_STACK_SIZE, modem_task, NULL, NULL, NULL, 8, 0, 0);
+// K_THREAD_DEFINE(modem_thread, MODEM_STACK_SIZE, modem_task, NULL, NULL, NULL, 8, 0, 0);
 // K_THREAD_DEFINE(bacnet_server_thread, BACNET_SERVER_STACK_SIZE, bacnet_server_thread_fn, NULL, NULL, NULL, 8, 0, 0);
 K_THREAD_DEFINE(bacnet_device_thread, BACNET_DEVICE_STACK_SIZE, bacnet_device_thread_fn, NULL, NULL, NULL, 8, 0, 0);
 K_THREAD_DEFINE(http_thread, HTTP_STACK_SIZE, http_thread_fn, NULL, NULL, NULL, 8, 0, 0);

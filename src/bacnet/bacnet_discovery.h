@@ -5,6 +5,7 @@
 
 #define MAX_OBJECTS 64
 #define MAX_DEVICES 10
+#define OBJ_NAME_LEN 32
 
 #define RP_NO_INVOKE 0
 
@@ -23,6 +24,18 @@ BUILD_ASSERT(WHOIS_PERIOD_MS > WHOIS_WINDOW_MS,
              "WHOIS_PERIOD_MS must be greater than WHOIS_WINDOW_MS");
 
 enum read_state { READ_IDLE, READ_PENDING, READ_DONE, READ_ERROR };
+
+typedef struct bacnet_object {
+    BACNET_OBJECT_TYPE type;        
+    uint32_t instance;
+    char name[OBJ_NAME_LEN];      
+    union {
+        float real;               /* analog objects */
+        uint32_t uint;            /* binary / multi-state (enumerated) */
+    } value;
+} BASIC_BAC_OBJ;
+
+
 
 typedef struct bacnet_device
 {
