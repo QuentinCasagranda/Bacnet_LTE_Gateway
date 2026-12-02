@@ -17,7 +17,7 @@ config WIFI_SAMPLE_PSK
 	  
 config BACNET_DEVICE_ID
 	int "device id"
-	default 260126
+	default 260124
 	help
 		ID number used to create the device
 		For example: 260126
