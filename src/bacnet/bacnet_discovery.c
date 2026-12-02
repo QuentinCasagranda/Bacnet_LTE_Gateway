@@ -37,6 +37,10 @@ static struct k_work_q bacnet_wq;
 
 // ========== GLOBAL VARIABLES ========== 
 static K_SEM_DEFINE(rp_done, 0, 1);
+/* Protects rp_invoke, rp_result and rp_dev between the work queue thread
+ * and the BACnet task thread (the ESP32-S3 is dual core). */
+static K_MUTEX_DEFINE(rp_lock);
+
 static volatile int rp_result;        /* 0 = ok, <0 = erreur */
 static volatile uint32_t rp_count;    /* résultat de l'index 0 */
 static volatile uint8_t rp_invoke;    /* invoke ID attendu */
@@ -47,12 +51,15 @@ static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, 
 
 // ================================= BACNET HANDLERS =================================
 
-/** Custom handler for I-Am responses.
- * @brief Will add the responder to the device struct array if possible.
- * 
- * @param service_request [in] The received message to be handled.
- * @param service_len [in] Length of the service_request message.
- * @param src [in] The BACNET_ADDRESS of the message's source.
+/**
+ * @brief Handle a received I-Am unconfirmed request.
+ *
+ * Decode the I-Am, add the sender to the BACnet stack address cache and
+ * to the local device table (create or refresh the entry).
+ *
+ * @param service_request Buffer holding the I-Am service request.
+ * @param service_len Length of the service request in bytes.
+ * @param src Address of the device that sent the I-Am.
  */
 static void custom_handler_i_am_add(uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src){
     
@@ -78,15 +85,18 @@ static void custom_handler_i_am_add(uint8_t *service_request, uint16_t service_l
     return;
 }
 
-/** Custom Handler for a ReadProperty ACK.
- * @brief Store the data of the ReadProperty ACK at the right place
- * 
+/**
+ * @brief Handle a ReadProperty-ACK for the Object_List property.
  *
- * @param service_request [in] The contents of the service request.
- * @param service_len [in] The length of the service_request.
- * @param src [in] BACNET_ADDRESS of the source of the message
- * @param service_data [in] The BACNET_CONFIRMED_SERVICE_DATA information
- *                          decoded from the APDU header of this message.
+ * If the invoke ID matches the pending request (rp_invoke), store the result
+ * in the device being read: index 0 is the object count, indexes 1..N are
+ * object identifiers. The waiting thread is then released through the
+ * rp_done semaphore. The TSM invoke ID is always freed.
+ *
+ * @param service_request Buffer holding the ReadProperty-ACK service data.
+ * @param service_len Length of the service data in bytes.
+ * @param src Address of the responding device (unused).
+ * @param service_data APDU header data, including the invoke ID.
  */
 static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src, BACNET_CONFIRMED_SERVICE_ACK_DATA *service_data)
 {
@@ -95,7 +105,7 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
     BACNET_APPLICATION_DATA_VALUE value;
 
     int len = rp_ack_decode_service_request(service_request, service_len, &data);
-
+    k_mutex_lock(&rp_lock, K_FOREVER);
     if (service_data->invoke_id == rp_invoke) {
         int result = -EBADMSG;
 
@@ -122,12 +132,104 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
         rp_result = result;
         k_sem_give(&rp_done);   /* en dernier, une fois tout stocké */
     }
-
+    k_mutex_unlock(&rp_lock);
+    
     if (len > 0) {
         rp_ack_print_data(&data);
     }
     tsm_free_invoke_id(service_data->invoke_id);
 }
+
+/**
+ * @brief Complete the pending ReadProperty request, if the invoke ID matches.
+ *
+ * Store the result and wake up the thread waiting in read_prop_sync().
+ * Responses that do not belong to the pending request are ignored.
+ *
+ * @param invoke_id Invoke ID of the received response.
+ * @param result 0 on success, a negative errno value otherwise.
+ */
+static void rp_complete(uint8_t invoke_id, int result)
+{
+    bool match;
+
+    k_mutex_lock(&rp_lock, K_FOREVER);
+    match = (rp_invoke != RP_NO_INVOKE) && (invoke_id == rp_invoke);
+    if (match) {
+        rp_result = result;
+        rp_invoke = RP_NO_INVOKE;   /* a late duplicate is now ignored */
+    }
+    k_mutex_unlock(&rp_lock);
+
+    if (match) {
+        k_sem_give(&rp_done);       /* always last, once everything is stored */
+    }
+}
+
+/**
+ * @brief Handle a BACnet Error response to a ReadProperty request.
+ *
+ * Print the error class and code, then free the TSM invoke ID.
+ *
+ * @param src Address of the responding device (unused).
+ * @param invoke_id Invoke ID of the failed request.
+ * @param error_class BACnet error class.
+ * @param error_code BACnet error code.
+ */
+static void rp_error_handler(BACNET_ADDRESS *src, uint8_t invoke_id, BACNET_ERROR_CLASS error_class, BACNET_ERROR_CODE error_code)
+{
+    ARG_UNUSED(src);
+
+    LOG_ERR("RP error: %s / %s (invoke %u)",
+            bactext_error_class_name(error_class),
+            bactext_error_code_name(error_code), invoke_id);
+
+    rp_complete(invoke_id, -EREMOTEIO);   /* the device answered: not a timeout */
+    tsm_free_invoke_id(invoke_id);
+}
+
+/**
+ * @brief Handle a BACnet Abort response.
+ *
+ * Print the abort reason, then free the TSM invoke ID.
+ *
+ * @param src Address of the responding device (unused).
+ * @param invoke_id Invoke ID of the aborted request.
+ * @param abort_reason BACnet abort reason.
+ * @param server True if the abort was sent by the server (unused).
+ */
+static void rp_abort_handler(BACNET_ADDRESS *src, uint8_t invoke_id, uint8_t abort_reason, bool server)
+{
+    ARG_UNUSED(src);
+    ARG_UNUSED(server);
+
+    LOG_ERR("RP abort: %s (invoke %u)",
+            bactext_abort_reason_name(abort_reason), invoke_id);
+
+    rp_complete(invoke_id, -ECONNABORTED);
+    tsm_free_invoke_id(invoke_id);
+}
+
+/**
+ * @brief Handle a BACnet Reject response.
+ *
+ * Print the reject reason, then free the TSM invoke ID.
+ *
+ * @param src Address of the responding device (unused).
+ * @param invoke_id Invoke ID of the rejected request.
+ * @param reject_reason BACnet reject reason.
+ */
+static void rp_reject_handler(BACNET_ADDRESS *src, uint8_t invoke_id, uint8_t reject_reason)
+{
+    ARG_UNUSED(src);
+
+    LOG_ERR("RP reject: %s (invoke %u)",
+            bactext_reject_reason_name(reject_reason), invoke_id);
+
+    rp_complete(invoke_id, -EPROTO);
+    tsm_free_invoke_id(invoke_id);
+}
+
 
 // ================================= DISCOVERY FUNCTIONS =================================
 
@@ -183,23 +285,34 @@ static int get_device_from_device_id(uint32_t device_id, BAC_DEV **dev)
  */
 static int read_prop_sync(BAC_DEV *dev, uint32_t index)
 {
+    uint8_t id;
+
     k_sem_reset(&rp_done);
+
+    /* Send and store the invoke ID in one critical section, so a fast
+     * response cannot be handled before rp_invoke is set. */
+    k_mutex_lock(&rp_lock, K_FOREVER);
     rp_result = -ETIMEDOUT;
-    
-    k_mutex_lock(&devices_lock, K_FOREVER);
     rp_dev = dev;
-    rp_invoke = Send_Read_Property_Request_Address(&dev->bac_addr,
-            dev->max_apdu, OBJECT_DEVICE, dev->device_id,
-            PROP_OBJECT_LIST, index);
+    k_mutex_lock(&devices_lock, K_FOREVER);
+    id = Send_Read_Property_Request_Address(&dev->bac_addr, dev->max_apdu,
+            OBJECT_DEVICE, dev->device_id, PROP_OBJECT_LIST, index);
     k_mutex_unlock(&devices_lock);
+    rp_invoke = id;                 /* id == 0 means "send failed" */
+    k_mutex_unlock(&rp_lock);
+
     if (id == 0) {
-        return -ENOMEM;           /* pas de TSM dispo ou max_apdu invalide */
+        return -ENOMEM;
     }
 
     if (k_sem_take(&rp_done, K_MSEC(RP_WINDOW_MS)) != 0) {
-        tsm_free_invoke_id(rp_invoke);   /* libère la transaction */
+        k_mutex_lock(&rp_lock, K_FOREVER);
+        rp_invoke = RP_NO_INVOKE;   /* ignore any late response */
+        k_mutex_unlock(&rp_lock);
+        tsm_free_invoke_id(id);     /* no handler freed it: do it here */
         return -ETIMEDOUT;
     }
+
     return rp_result;
 }
 
