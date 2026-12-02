@@ -1,6 +1,7 @@
 #include <zephyr/kernel.h>
 #include "app/thread.h"
 #include "network/wifi.h"
+#include "network/modem.h"
 #include "hardware/gpios.h"
 #include "network/http_server.h"
 #include "bacnet/bacnet_client.h"
@@ -20,30 +21,12 @@
 LOG_MODULE_REGISTER(threads, LOG_LEVEL_DBG);
 
 // Threads creation
-K_THREAD_DEFINE(wifi_thread, WIFI_STACK_SIZE, wifi_thread_fn, NULL, NULL, NULL, 8, 0, 0);
+K_THREAD_DEFINE(wifi_thread, WIFI_STACK_SIZE, wifi_task, NULL, NULL, NULL, 8, 0, 0);
+K_THREAD_DEFINE(modem_thread, MODEM_STACK_SIZE, modem_task, NULL, NULL, NULL, 8, 0, 0);
 // K_THREAD_DEFINE(bacnet_server_thread, BACNET_SERVER_STACK_SIZE, bacnet_server_thread_fn, NULL, NULL, NULL, 8, 0, 0);
 K_THREAD_DEFINE(bacnet_device_thread, BACNET_DEVICE_STACK_SIZE, bacnet_device_thread_fn, NULL, NULL, NULL, 8, 0, 0);
 K_THREAD_DEFINE(http_thread, HTTP_STACK_SIZE, http_thread_fn, NULL, NULL, NULL, 8, 0, 0);
 
-
-// Threads functions
-void wifi_thread_fn (void *p1, void *p2, void *p3){
-    ARG_UNUSED(p1);
-    ARG_UNUSED(p2);
-    ARG_UNUSED(p3);
-
-    wifi_cb_iface_init();
-    k_sleep(K_SECONDS(5));
-    
-    while (true){
-        if (!connected_to_wifi){
-
-            wifi_connect();
-            while (trying_to_connect_to_wifi) k_msleep(500);
-
-        }else{ k_msleep(10000); }
-    }
-}
 
 void bacnet_server_thread_fn (void *p1, void *p2, void *p3){
     ARG_UNUSED(p1);
@@ -90,7 +73,7 @@ void bacnet_device_thread_fn (void *p1, void *p2, void *p3){
 
     discovery_init_handlers();
     client_init_handlers();
-    while (!connected_to_wifi) k_sleep(K_SECONDS(1));
+    while (!wifi_connected) k_sleep(K_SECONDS(1));
     k_sleep(K_SECONDS(3));
     bacnet_workqueue_init();
 
@@ -109,7 +92,7 @@ void http_thread_fn (void *p1, void *p2, void *p3){
     while (true){
         k_sleep(K_SECONDS(1));
         //   Check network status
-        if (connected_to_wifi)
+        if (wifi_connected)
         {
             server_status = 1;
         }else

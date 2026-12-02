@@ -12,7 +12,7 @@
 #include "bacnet/basic/services.h"
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/basic/services.h"
-
+#include "bacnet\bactext.h"
 #include "bacnet/bacnet_discovery.h"
 
 #include <zephyr/logging/log.h>
@@ -184,7 +184,7 @@ static void rp_error_handler(BACNET_ADDRESS *src, uint8_t invoke_id, BACNET_ERRO
             bactext_error_class_name(error_class),
             bactext_error_code_name(error_code), invoke_id);
 
-    rp_complete(invoke_id, -EREMOTEIO);   /* the device answered: not a timeout */
+    rp_complete(invoke_id, -EREMOTE);   /* the device answered: not a timeout */
     tsm_free_invoke_id(invoke_id);
 }
 
@@ -432,6 +432,9 @@ void discovery_init_handlers(void){
     apdu_set_confirmed_handler(SERVICE_CONFIRMED_READ_PROPERTY, handler_read_property);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY, custom_handler_read_property_ack);
 
+    apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY, rp_error_handler);
+    apdu_set_abort_handler(rp_abort_handler);
+    apdu_set_reject_handler(rp_reject_handler);
 }
 
 /**
