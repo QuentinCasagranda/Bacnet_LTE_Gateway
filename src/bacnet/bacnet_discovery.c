@@ -57,6 +57,7 @@ static uint8_t rpm_pdu[MAX_PDU];
 static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, uint16_t max_apdu);
 static bool find_object_of_dev(BAC_DEV *dev, uint16_t type, uint32_t instance, BASIC_BAC_OBJ **object);
 static int get_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ **object);
+static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BACNET_APPLICATION_DATA_VALUE *value);
 // ================================= BACNET HANDLERS =================================
 
 /**
@@ -82,6 +83,96 @@ static void rp_complete(uint8_t invoke_id, int result)
 
     if (match) {
         k_sem_give(&rp_done);       /* always last, once everything is stored */
+    }
+}
+
+static void rpm_ack_handle_data(BACNET_READ_ACCESS_DATA *rpm_data)
+{
+    BACNET_PROPERTY_REFERENCE *listOfProperties = NULL;
+    BACNET_APPLICATION_DATA_VALUE *value = NULL;
+    uint32_t object_instance = 0;
+    uint32_t object_type = 0;
+    uint32_t property_id = 0;
+    // bool array_value = false;
+    if (rpm_data) {
+        object_instance = rpm_data->object_instance;
+        object_type = rpm_data->object_type;
+        listOfProperties = rpm_data->listOfProperties;
+        const BACNET_OBJECT_ID obj_id ={
+            .type = object_type,
+            .instance = object_instance
+        };
+        
+        while (listOfProperties) {
+            value = listOfProperties->value;
+            LOG_INF("%p", value);
+            property_id = listOfProperties->propertyIdentifier;
+
+            if (value)
+            {
+                int rc = 0;
+                switch (property_id)
+                {
+                case PROP_PRESENT_VALUE:
+                    rc = update_device_object_properties(rp_dev, obj_id, value);
+                    if (rc < 0){
+                        LOG_ERR("Cannot update device: %i", rc);
+                    }
+                    break;
+
+                case PROP_OBJECT_NAME:
+                    rc = update_device_object_properties(rp_dev, obj_id, value);
+                    if (rc < 0){
+                        LOG_ERR("Cannot update device: %i", rc);
+                    }
+                    LOG_INF("%s", value->type.Character_String.value);
+                    break;
+
+                default:
+                    LOG_INF("%s", bactext_property_name(property_id));
+                    break;
+                }
+                
+            }
+            // if (value) {
+            //     if (value->next) {
+            //         array_value = true;
+            //     } else {
+            //         array_value = false;
+            //     }
+            //     while (value) {
+            //
+            //         object_value.object_property =
+            //             listOfProperties->propertyIdentifier;
+            //         object_value.array_index =
+            //             listOfProperties->propertyArrayIndex;
+            //         object_value.value = value;
+            //         bacapp_print_value(stdout, &object_value);
+            //
+            //         if (value->next) {
+            //             PRINTF(",\r\n        ");
+            //         } else {
+            //             if (array_value) {
+            //                 PRINTF("}\r\n");
+            //             } else {
+            //                 PRINTF("\r\n");
+            //             }
+            //         }
+            //         value = value->next;
+            //     }
+            else {
+                /* AccessError */
+                LOG_INF("Property_id %u",property_id);
+                LOG_INF("Object type %s", bactext_object_type_name(object_type));
+                LOG_INF("Object instance %u", object_instance);
+                LOG_ERR("BACnet Error: %s: %s\r\n",
+                    bactext_error_class_name(
+                        (int)listOfProperties->error.error_class),
+                    bactext_error_code_name(
+                        (int)listOfProperties->error.error_code));
+            }
+            listOfProperties = listOfProperties->next;
+        }
     }
 }
 
@@ -207,6 +298,7 @@ static void custom_handler_read_property_multiple_ack(uint8_t *service_request, 
             service_request, service_len, rpm_data);
         if (len > 0) {
             while (rpm_data) {
+                rpm_ack_handle_data(rpm_data);
                 rpm_ack_print_data(rpm_data);
                 rpm_data = rpm_data_free(rpm_data);
             }
@@ -612,7 +704,7 @@ static int update_device_object(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, char *nam
  * @retval 0 if the update is successful
  * @retval -ENOENT if the object does not exist
  */
-static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, char *name, BACNET_APPLICATION_DATA_VALUE value)
+static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BACNET_APPLICATION_DATA_VALUE *value)
 {
     BASIC_BAC_OBJ *obj = NULL;
     if(!get_object_of_dev(dev, obj_id, &obj)){
@@ -620,9 +712,26 @@ static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id
     }
 
     k_mutex_lock(&devices_objects_lock, K_FOREVER);
-    if(name){
+
+    switch (value->tag)
+    {
+    case BACNET_APPLICATION_TAG_REAL:
+        obj->value.real = value->type.Real;
+        LOG_INF("%s - %u value: %.2f", bactext_object_type_name(obj->info.type), obj->info.instance, (double)obj->value.real);
+        break;
+
+    case BACNET_APPLICATION_TAG_ENUMERATED:
+        obj->value.uint = value->type.Enumerated;
+        LOG_INF("%s - %u value: %u", bactext_object_type_name(obj->info.type), obj->info.instance, obj->value.uint);
+        break;
+    
+    case BACNET_APPLICATION_TAG_CHARACTER_STRING:
+        BACNET_CHARACTER_STRING name = value->type.Character_String ;
+        if (name.length > 32){
+            LOG_WRN("object name lenth is too long");
+        }
         uint8_t len = 0;
-        for (char *c = name; (*c != '\0') && len < 32; c++)
+        for (char *c = name.value; (*c != '\0') && len < 32; c++)
         {
             if (len < 31)
             {
@@ -632,23 +741,14 @@ static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id
             }
             
         }
-        
-    }else{
-        switch (value.tag)
-        {
-        case BACNET_APPLICATION_TAG_REAL:
-            obj->value.real = value.type.Real;
-            break;
+        LOG_INF("%s - %u name: %s", bactext_object_type_name(obj->info.type), obj->info.instance, obj->name);
+        break;
 
-        case BACNET_APPLICATION_TAG_ENUMERATED:
-            obj->value.uint = value.type.Enumerated;
-            break;
-
-        default:
-            LOG_INF("value tag unknown");
-            break;
-        }
+    default:
+        LOG_INF("value tag unknown");
+        break;
     }
+
     k_mutex_unlock(&devices_objects_lock);
     return 0;
 }
