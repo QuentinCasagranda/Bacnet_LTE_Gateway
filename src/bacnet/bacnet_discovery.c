@@ -145,10 +145,11 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
             int vlen = bacapp_decode_known_array_property(data.application_data, data.application_data_len, &value , data.object_type, data.object_property, data.array_index);
 
             if (vlen > 0) {
-                if (data.array_index == 0 && value.tag == BACNET_APPLICATION_TAG_UNSIGNED_INT) {
+                if (data.array_index == 0 && value.tag == BACNET_APPLICATION_TAG_UNSIGNED_INT &&
+                    rp_dev != NULL) {
                     /* index 0 : nombre d'objets */
                     rp_count = value.type.Unsigned_Int;
-                    rp_dev->object_count = value.type.Unsigned_Int;
+                    rp_dev->object_count = (uint32_t)value.type.Unsigned_Int;
                     result = 0;
                 } else if (data.array_index >= 1 && value.tag == BACNET_APPLICATION_TAG_OBJECT_ID &&
                            rp_dev != NULL && data.array_index <= MAX_OBJECTS) {
@@ -442,7 +443,7 @@ static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, 
 }
 
 /**
- * @brief Give the object table of the device at the @a dev address.
+ * @brief Get the object table of the device at the @a dev address.
  *
  *
  * @param dev pointer to the device.
@@ -455,33 +456,165 @@ static void get_objects_table_from_dev(BAC_DEV *dev, BASIC_BAC_OBJ **object_tabl
 }
 
 /**
- * @brief Give the object with corresponding @a type and @a instance of 
+ * @brief Get the object with corresponding @a type and @a instance of 
  * the the device at the @a dev address.
+ *
+ *
+ * @param dev pointer to the device.
+ * @param obj_id struct with type and instance of the object
+ * @param object adress of the pointer to the device object.
+ * 
+ * @return true if the object exist and false if not
+ */
+static bool get_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_OBJ **object)
+{
+    BASIC_BAC_OBJ *objs = NULL;
+    get_objects_table_from_dev(dev, &objs);
+
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    for (uint32_t i = 0; i < dev->object_count && i < MAX_OBJECTS; i++) {
+        if (objs[i].info.type == obj_id.type && objs[i].info.instance == obj_id.instance) {
+            *object = &objs[i];
+            k_mutex_unlock(&devices_objects_lock);
+            return true;
+        }
+    }
+    k_mutex_unlock(&devices_objects_lock);
+    return false;
+}
+
+/**
+ * @brief Get the object at index.
+ *
+ *
+ * @param dev pointer to the device.
+ * @param index index of the object.
+ * @param object adress of the pointer to the device object.
+ * 
+ * @retval 0 if success
+ * @retval -EINVAL if index is higher than the number of object
+ */
+static int get_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ **object)
+{
+    BASIC_BAC_OBJ *objs = NULL;
+    k_mutex_lock(&devices_lock, K_FOREVER);
+    uint32_t object_count = dev->object_count;
+    k_mutex_unlock(&devices_lock);
+
+    if (index > object_count - 1) return -EINVAL;
+
+    get_objects_table_from_dev(dev, &objs);
+
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    *object = &objs[index];
+    k_mutex_unlock(&devices_objects_lock);
+    return 0;
+}
+
+/**
+ * @brief update object
  *
  *
  * @param dev pointer to the device.
  * @param type type of the wanted object.
  * @param instance instance of the wanted object.
- * @param object adress of the pointer to the device object.
  * 
- * @return true if the object exist and false if not
+ * @retval 0 if the update is successful
+ * @retval -ENOENT if the object does not exist
  */
-static bool find_object_of_dev(BAC_DEV *dev, uint16_t type, uint32_t instance, BASIC_BAC_OBJ **object)
+static int update_device_object(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, char *name, BACNET_APPLICATION_DATA_VALUE value)
 {
-    BASIC_BAC_OBJ *objs = NULL;
-    get_objects_table_from_dev(dev, &objs);
+    BASIC_BAC_OBJ *obj = NULL;
+    if(!get_object_of_dev(dev, obj_id, &obj)){
+        return -ENOENT;
+    }
 
-    k_mutex_lock(&devices_lock, K_FOREVER);
-    for (uint16_t i = 0; i < dev->object_count && i < MAX_OBJECTS; i++) {
-        if (objs[i].type == type && objs[i].instance == instance) {
-            *object = &objs[i];
-            k_mutex_unlock(&devices_lock);
-            return true;
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    if(name){
+        uint8_t len = 0;
+        for (char *c = name; (*c != '\0') && len < 32; c++)
+        {
+            if (len < 31)
+            {
+                *(obj->name + len++) = *c;
+            }else{
+                *(obj->name + len++) = '\0';
+            }
+            
+        }
+        
+    }else{
+        switch (value.tag)
+        {
+        case BACNET_APPLICATION_TAG_REAL:
+            obj->value.real = value.type.Real;
+            break;
+
+        case BACNET_APPLICATION_TAG_ENUMERATED:
+            obj->value.uint = value.type.Enumerated;
+            break;
+
+        default:
+            LOG_INF("value tag unknown");
+            break;
         }
     }
-    k_mutex_unlock(&devices_lock);
-    return false;
+    k_mutex_unlock(&devices_objects_lock);
+    return 0;
 }
+
+/**
+ * @brief update object
+ *
+ *
+ * @param dev pointer to the device.
+ * @param type type of the wanted object.
+ * @param instance instance of the wanted object.
+ * 
+ * @retval 0 if the update is successful
+ * @retval -ENOENT if the object does not exist
+ */
+static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, char *name, BACNET_APPLICATION_DATA_VALUE value)
+{
+    BASIC_BAC_OBJ *obj = NULL;
+    if(!get_object_of_dev(dev, obj_id, &obj)){
+        return -ENOENT;
+    }
+
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    if(name){
+        uint8_t len = 0;
+        for (char *c = name; (*c != '\0') && len < 32; c++)
+        {
+            if (len < 31)
+            {
+                *(obj->name + len++) = *c;
+            }else{
+                *(obj->name + len++) = '\0';
+            }
+            
+        }
+        
+    }else{
+        switch (value.tag)
+        {
+        case BACNET_APPLICATION_TAG_REAL:
+            obj->value.real = value.type.Real;
+            break;
+
+        case BACNET_APPLICATION_TAG_ENUMERATED:
+            obj->value.uint = value.type.Enumerated;
+            break;
+
+        default:
+            LOG_INF("value tag unknown");
+            break;
+        }
+    }
+    k_mutex_unlock(&devices_objects_lock);
+    return 0;
+}
+
 
 /**
  * @brief Get the number of devices currently stored in the table.
@@ -733,7 +866,7 @@ static void update_objects_work_fn(struct k_work *work)
 
         if (ret == 0) {  
             ret = update_objects_of_device(dev);
-            for (uint16_t i = 0; i < dev->object_count; i++) {
+            for (uint32_t i = 0; i < dev->object_count && i < MAX_OBJECTS; i++) {
             int rc = read_rpm_sync(dev, dev->objects[i].type, dev->objects[i].instance);
             if (rc < 0) {
                 LOG_ERR("RPM failed on object %u: %d", i, rc);

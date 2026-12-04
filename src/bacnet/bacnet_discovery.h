@@ -26,7 +26,7 @@ BUILD_ASSERT(WHOIS_PERIOD_MS > WHOIS_WINDOW_MS,
 enum read_state { READ_IDLE, READ_PENDING, READ_DONE, READ_ERROR };
 
 typedef struct bacnet_object {
-    BACNET_OBJECT_TYPE type;        
+    BACNET_OBJECT_ID info;        
     uint32_t instance;
     char name[OBJ_NAME_LEN];      
     union {
@@ -45,7 +45,7 @@ typedef struct bacnet_device
     uint8_t miss_count;   /* cycles consécutifs sans I-Am */
     BACNET_ADDRESS bac_addr;
     BACNET_OBJECT_ID objects[MAX_OBJECTS];
-    uint16_t object_count;
+    uint32_t object_count;
     int64_t last_seen;
     bool online;
     bool used;

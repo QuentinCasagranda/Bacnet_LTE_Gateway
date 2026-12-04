@@ -346,7 +346,7 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
     json_size = 3;
 
 	// Dynamically calculate the buffer size
-    for (uint8_t i = 0; i < device.object_count; i++) {
+    for (uint32_t i = 0; i < device.object_count && i < MAX_OBJECTS; i++) {
         json_size += snprintf(
             NULL,
             0,
@@ -389,7 +389,7 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
                        "[");
 
 	//	write the devices infos in the buffer
-    for (uint8_t i = 0; i < device.object_count; i++) {
+    for (uint32_t i = 0; i < device.object_count && i < MAX_OBJECTS; i++) {
         offset += snprintf(
             json_buf + offset,
             json_size - offset,
