@@ -56,10 +56,13 @@ typedef struct bacnet_device
 
 void discovery_init_handlers(void);
 int get_objects_from_device(BAC_DEV *dev);
+int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *object);
 int request_read_objects(uint32_t device_id);
 bool device_copy_from_device_id(uint32_t device_id, BAC_DEV *out);
+int get_device_from_device_id(uint32_t device_id, BAC_DEV **dev);
 bool device_copy_from_index(uint8_t index, BAC_DEV *out);
 uint8_t get_devices_count(void);
+uint32_t get_object_count(BAC_DEV *dev);
 int request_whois(void);
 
 void bacnet_workqueue_init(void);

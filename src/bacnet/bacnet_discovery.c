@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <zephyr/kernel.h>
 #include <errno.h>
+#include "main.h"
 /* BACnet Stack defines*/
 #include "bacnet/bacdef.h"
 /* BACnet Stack API */
@@ -19,8 +20,8 @@
 LOG_MODULE_REGISTER(bacnet_discovery);
 
 // ========== DEVICE AND OBJECT STORAGE ========== 
-static BAC_DEV devices[MAX_DEVICES];
-static BASIC_BAC_OBJ devices_objects[MAX_DEVICES][MAX_OBJECTS];
+static BAC_DEV devices[MAX_DEVICES] EXT_RAM_BSS;
+static BASIC_BAC_OBJ devices_objects[MAX_DEVICES][MAX_OBJECTS] EXT_RAM_BSS;
 static K_MUTEX_DEFINE(devices_lock);
 static K_MUTEX_DEFINE(devices_objects_lock);
 
@@ -55,6 +56,7 @@ static uint8_t rpm_pdu[MAX_PDU];
 
 static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, uint16_t max_apdu);
 static bool find_object_of_dev(BAC_DEV *dev, uint16_t type, uint32_t instance, BASIC_BAC_OBJ **object);
+static int get_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ **object);
 // ================================= BACNET HANDLERS =================================
 
 /**
@@ -135,6 +137,7 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
     ARG_UNUSED(src);
     BACNET_READ_PROPERTY_DATA data;
     BACNET_APPLICATION_DATA_VALUE value;
+    BASIC_BAC_OBJ *obj = NULL;
 
     int len = rp_ack_decode_service_request(service_request, service_len, &data);
     k_mutex_lock(&rp_lock, K_FOREVER);
@@ -153,7 +156,20 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
                     result = 0;
                 } else if (data.array_index >= 1 && value.tag == BACNET_APPLICATION_TAG_OBJECT_ID &&
                            rp_dev != NULL && data.array_index <= MAX_OBJECTS) {
-                    /* index 1..N : un objet de la liste */
+
+                    // int rc = get_object_of_dev_by_index(rp_dev,data.array_index - 1, &obj);
+                    // if (rc < 0){
+                    //     LOG_ERR("Cannot write object info : %i", rc);
+                    //     result = rc; 
+                    // }else
+                    // {
+                    //     k_mutex_lock(&devices_objects_lock, K_FOREVER);
+                    //     obj->info.type = value.type.Object_Id.type;
+                    //     obj->info.instance = value.type.Object_Id.instance;
+                    //     k_mutex_unlock(&devices_objects_lock);
+                    //     result = 0;
+                    // }
+                    
                     rp_dev->objects[data.array_index - 1].type =
                         value.type.Object_Id.type;
                     rp_dev->objects[data.array_index - 1].instance =
@@ -291,7 +307,7 @@ static void rp_reject_handler(BACNET_ADDRESS *src, uint8_t invoke_id, uint8_t re
  * @note The returned pointer refers to the table itself (not a copy) and is
  *       no longer protected by the mutex once this function returns.
  */
-static int get_device_from_device_id(uint32_t device_id, BAC_DEV **dev)
+int get_device_from_device_id(uint32_t device_id, BAC_DEV **dev)
 {
     int ret = -ENODEV;
 
@@ -383,7 +399,7 @@ static int update_objects_of_device(BAC_DEV *dev)
         if (ret < 0) {
             
             k_mutex_lock(&devices_lock, K_FOREVER);
-            LOG_ERR("dev %u idx %u err %d", dev->device_id, i, ret);
+            LOG_ERR("update_object : dev %u index %u err %d", dev->device_id, i, ret);
             k_mutex_unlock(&devices_lock);
             break;                               /* ne bloque pas les autres */
         }
@@ -452,7 +468,7 @@ static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, 
  */
 static void get_objects_table_from_dev(BAC_DEV *dev, BASIC_BAC_OBJ **object_table)
 {
-    *object_table = devices_objects[(dev - devices)/sizeof(BAC_DEV)];
+    *object_table = devices_objects[(dev - devices)];
 }
 
 /**
@@ -489,7 +505,35 @@ static bool get_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_O
  *
  * @param dev pointer to the device.
  * @param index index of the object.
- * @param object adress of the pointer to the device object.
+ * @param object copy of a device object.
+ * 
+ * @retval 0 if success
+ * @retval -EINVAL if index is higher than the number of object
+ */
+int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *object)
+{
+    BASIC_BAC_OBJ *objs = NULL;
+    k_mutex_lock(&devices_lock, K_FOREVER);
+    uint32_t object_count = dev->object_count;
+    k_mutex_unlock(&devices_lock);
+
+    if (index > object_count - 1) return -EINVAL;
+
+    get_objects_table_from_dev(dev, &objs);
+
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    *object = objs[index];
+    k_mutex_unlock(&devices_objects_lock);
+    return 0;
+}
+
+/**
+ * @brief Get the object at index.
+ *
+ *
+ * @param dev pointer to the device.
+ * @param index index of the object.
+ * @param object copy of a device object.
  * 
  * @retval 0 if success
  * @retval -EINVAL if index is higher than the number of object
@@ -633,6 +677,21 @@ uint8_t get_devices_count(void){
             count ++;
         }
     }
+    k_mutex_unlock(&devices_lock);
+    return count;
+}
+
+/**
+ * @brief Get the number of object of a device.
+ *
+ * @return Number of object.
+ */
+uint32_t get_object_count(BAC_DEV *dev){
+
+    uint32_t count = 0;
+
+    k_mutex_lock(&devices_lock, K_FOREVER);
+    count = dev->object_count;
     k_mutex_unlock(&devices_lock);
     return count;
 }
