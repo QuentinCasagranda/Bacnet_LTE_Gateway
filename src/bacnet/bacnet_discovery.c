@@ -55,7 +55,6 @@ static uint8_t rpm_pdu[MAX_PDU];
 
 
 static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, uint16_t max_apdu);
-static bool find_object_of_dev(BAC_DEV *dev, uint16_t type, uint32_t instance, BASIC_BAC_OBJ **object);
 static int get_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ **object);
 static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BACNET_APPLICATION_DATA_VALUE *value);
 // ================================= BACNET HANDLERS =================================
@@ -86,6 +85,16 @@ static void rp_complete(uint8_t invoke_id, int result)
     }
 }
 
+/**
+ * @brief Store the values of one object from a ReadPropertyMultiple-ACK.
+ *
+ * Walk the property list of @p rpm_data. Present_Value and Object_Name are
+ * written into the matching object of the device being read (rp_dev). Other
+ * properties are only logged. A property without a value is an access error:
+ * its error class and code are logged.
+ *
+ * @param rpm_data Decoded read access data of one object (may be NULL).
+ */
 static void rpm_ack_handle_data(BACNET_READ_ACCESS_DATA *rpm_data)
 {
     BACNET_PROPERTY_REFERENCE *listOfProperties = NULL;
@@ -273,27 +282,33 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
     tsm_free_invoke_id(service_data->invoke_id);
 }
 
-/** Handler for a ReadPropertyMultiple ACK.
- * For each read property, print out the ACK'd data for debugging,
- * and free the request data items from linked property list.
+/**
+ * @brief Handle a ReadPropertyMultiple-ACK.
  *
- * @param service_request [in] The contents of the service request.
- * @param service_len [in] The length of the service_request.
- * @param src [in] BACNET_ADDRESS of the source of the message
- * @param service_data [in] The BACNET_CONFIRMED_SERVICE_DATA information
- *                          decoded from the APDU header of this message.
+ * Decode the ACK into a list of read access data. For each object, store the
+ * values in the device table (rpm_ack_handle_data()), print them, then free
+ * the decoded data. Finally, complete the pending request with 0 on success
+ * or -EBADMSG if the ACK is malformed.
+ *
+ * @param service_request Buffer holding the RPM-ACK service data.
+ * @param service_len Length of the service data in bytes.
+ * @param src Address of the responding device (unused).
+ * @param service_data APDU header data, including the invoke ID.
+ *
+ * If the decode buffer cannot be allocated, the pending request is completed
+ * with -ENOMEM. The TSM invoke ID is always freed.
  */
 static void custom_handler_read_property_multiple_ack(uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src, BACNET_CONFIRMED_SERVICE_ACK_DATA *service_data)
 {
     int len = 0;
-    int result = -EBADMSG;
+    int result = -ENOMEM;
     BACNET_READ_ACCESS_DATA *rpm_data;
 
     (void)src;
-    (void)service_data;
 
     rpm_data = calloc(1, sizeof(BACNET_READ_ACCESS_DATA));
     if (rpm_data) {
+        result = -EBADMSG;
         len = rpm_ack_decode_service_request(
             service_request, service_len, rpm_data);
         if (len > 0) {
@@ -309,14 +324,17 @@ static void custom_handler_read_property_multiple_ack(uint8_t *service_request, 
                 rpm_data = rpm_data_free(rpm_data);
             }
         }
-        rp_complete(service_data->invoke_id, result);
     }
+    rp_complete(service_data->invoke_id, result);
+    tsm_free_invoke_id(service_data->invoke_id);
 }
 
 /**
- * @brief Handle a BACnet Error response to a ReadProperty request.
+ * @brief Handle a BACnet Error response to a ReadProperty or
+ *        ReadPropertyMultiple request.
  *
- * Print the error class and code, then free the TSM invoke ID.
+ * Print the error class and code, complete the pending request with
+ * -EREMOTE, then free the TSM invoke ID.
  *
  * @param src Address of the responding device (unused).
  * @param invoke_id Invoke ID of the failed request.
@@ -338,7 +356,8 @@ static void rp_error_handler(BACNET_ADDRESS *src, uint8_t invoke_id, BACNET_ERRO
 /**
  * @brief Handle a BACnet Abort response.
  *
- * Print the abort reason, then free the TSM invoke ID.
+ * Print the abort reason, complete the pending request with -ECONNABORTED,
+ * then free the TSM invoke ID.
  *
  * @param src Address of the responding device (unused).
  * @param invoke_id Invoke ID of the aborted request.
@@ -360,7 +379,8 @@ static void rp_abort_handler(BACNET_ADDRESS *src, uint8_t invoke_id, uint8_t abo
 /**
  * @brief Handle a BACnet Reject response.
  *
- * Print the reject reason, then free the TSM invoke ID.
+ * Print the reject reason, complete the pending request with -EPROTO, then
+ * free the TSM invoke ID.
  *
  * @param src Address of the responding device (unused).
  * @param invoke_id Invoke ID of the rejected request.
@@ -429,6 +449,9 @@ int get_device_from_device_id(uint32_t device_id, BAC_DEV **dev)
  * @retval -ENOMEM No invoke ID available or invalid max APDU.
  * @retval -ETIMEDOUT No answer within RP_WINDOW_MS.
  * @retval -EBADMSG The answer could not be decoded.
+ * @retval -EREMOTE The device answered with a BACnet Error.
+ * @retval -ECONNABORTED The device answered with an Abort.
+ * @retval -EPROTO The device answered with a Reject.
  */
 static int read_prop_sync(BAC_DEV *dev, uint32_t index)
 {
@@ -545,12 +568,14 @@ static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, 
 }
 
 /**
- * @brief Get the object table of the device at the @a dev address.
+ * @brief Get the object table that belongs to a device.
  *
+ * The object table has the same index in devices_objects as the device in
+ * the devices table.
  *
- * @param dev pointer to the device.
- * @param object_table address of the pointer to the device object table.
- *  
+ * @param dev Device entry (must point inside the devices table).
+ * @param object_table Set to the first element of the device's object table
+ *                     (MAX_OBJECTS entries).
  */
 static void get_objects_table_from_dev(BAC_DEV *dev, BASIC_BAC_OBJ **object_table)
 {
@@ -558,15 +583,16 @@ static void get_objects_table_from_dev(BAC_DEV *dev, BASIC_BAC_OBJ **object_tabl
 }
 
 /**
- * @brief Get the object with corresponding @a type and @a instance of 
- * the the device at the @a dev address.
+ * @brief Find an object of a device by its type and instance.
  *
+ * Search the first object_count entries of the device's object table.
  *
- * @param dev pointer to the device.
- * @param obj_id struct with type and instance of the object
- * @param object adress of the pointer to the device object.
- * 
- * @return true if the object exist and false if not
+ * @param dev Device to search in.
+ * @param obj_id Type and instance of the object to find.
+ * @param object Set to the matching entry of the table (not a copy).
+ *
+ * @retval true The object was found.
+ * @retval false The device has no such object.
  */
 static bool get_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_OBJ **object)
 {
@@ -586,15 +612,15 @@ static bool get_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_O
 }
 
 /**
- * @brief Get the object at index.
+ * @brief Copy an object of a device, searching by position.
  *
+ * @param dev Device to read from.
+ * @param index Position of the object in the device's object table
+ *              (0 = first object).
+ * @param object Copy of the object entry.
  *
- * @param dev pointer to the device.
- * @param index index of the object.
- * @param object copy of a device object.
- * 
- * @retval 0 if success
- * @retval -EINVAL if index is higher than the number of object
+ * @retval 0 The object was copied.
+ * @retval -EINVAL @p index is not lower than the object count.
  */
 int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *object)
 {
@@ -603,7 +629,9 @@ int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *obj
     uint32_t object_count = dev->object_count;
     k_mutex_unlock(&devices_lock);
 
-    if (index > object_count - 1) return -EINVAL;
+    if (index >= object_count || index >= MAX_OBJECTS) {
+        return -EINVAL;
+    }
 
     get_objects_table_from_dev(dev, &objs);
 
@@ -614,15 +642,18 @@ int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *obj
 }
 
 /**
- * @brief Get the object at index.
+ * @brief Get a pointer to an object of a device, searching by position.
  *
+ * @param dev Device to read from.
+ * @param index Position of the object in the device's object table
+ *              (0 = first object).
+ * @param object Set to the entry of the table (not a copy).
  *
- * @param dev pointer to the device.
- * @param index index of the object.
- * @param object copy of a device object.
- * 
- * @retval 0 if success
- * @retval -EINVAL if index is higher than the number of object
+ * @retval 0 The object was found.
+ * @retval -EINVAL @p index is not lower than the object count.
+ *
+ * @note The returned pointer is not protected by devices_objects_lock once
+ *       this function returns: lock it before writing through it.
  */
 static int get_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ **object)
 {
@@ -631,7 +662,9 @@ static int get_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OB
     uint32_t object_count = dev->object_count;
     k_mutex_unlock(&devices_lock);
 
-    if (index > object_count - 1) return -EINVAL;
+    if (index >= object_count || index >= MAX_OBJECTS) {
+        return -EINVAL;
+    }
 
     get_objects_table_from_dev(dev, &objs);
 
@@ -642,67 +675,18 @@ static int get_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OB
 }
 
 /**
- * @brief update object
+ * @brief Store a property value received from a device in its object.
  *
+ * The field written depends on the value tag: REAL and ENUMERATED update
+ * the object value, CHARACTER_STRING updates the object name (at most 31
+ * characters). Other tags are ignored.
  *
- * @param dev pointer to the device.
- * @param type type of the wanted object.
- * @param instance instance of the wanted object.
- * 
- * @retval 0 if the update is successful
- * @retval -ENOENT if the object does not exist
- */
-static int update_device_object(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, char *name, BACNET_APPLICATION_DATA_VALUE value)
-{
-    BASIC_BAC_OBJ *obj = NULL;
-    if(!get_object_of_dev(dev, obj_id, &obj)){
-        return -ENOENT;
-    }
-
-    k_mutex_lock(&devices_objects_lock, K_FOREVER);
-    if(name){
-        uint8_t len = 0;
-        for (char *c = name; (*c != '\0') && len < 32; c++)
-        {
-            if (len < 31)
-            {
-                *(obj->name + len++) = *c;
-            }else{
-                *(obj->name + len++) = '\0';
-            }
-            
-        }
-        
-    }else{
-        switch (value.tag)
-        {
-        case BACNET_APPLICATION_TAG_REAL:
-            obj->value.real = value.type.Real;
-            break;
-
-        case BACNET_APPLICATION_TAG_ENUMERATED:
-            obj->value.uint = value.type.Enumerated;
-            break;
-
-        default:
-            LOG_INF("value tag unknown");
-            break;
-        }
-    }
-    k_mutex_unlock(&devices_objects_lock);
-    return 0;
-}
-
-/**
- * @brief update object
+ * @param dev Device that owns the object.
+ * @param obj_id Type and instance of the object to update.
+ * @param value Decoded property value.
  *
- *
- * @param dev pointer to the device.
- * @param type type of the wanted object.
- * @param instance instance of the wanted object.
- * 
- * @retval 0 if the update is successful
- * @retval -ENOENT if the object does not exist
+ * @retval 0 The object was updated (or the tag was ignored).
+ * @retval -ENOENT The device has no such object.
  */
 static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BACNET_APPLICATION_DATA_VALUE *value)
 {
@@ -726,23 +710,18 @@ static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id
         break;
     
     case BACNET_APPLICATION_TAG_CHARACTER_STRING:
-        BACNET_CHARACTER_STRING name = value->type.Character_String ;
-        if (name.length > 32){
-            LOG_WRN("object name lenth is too long");
-        }
-        uint8_t len = 0;
-        for (char *c = name.value; (*c != '\0') && len < 32; c++)
         {
-            if (len < 31)
-            {
-                *(obj->name + len++) = *c;
-            }else{
-                *(obj->name + len++) = '\0';
-            }
-            
+        const BACNET_CHARACTER_STRING *name = &value->type.Character_String;
+        size_t len = MIN(name->length, sizeof(obj->name) - 1);
+    
+        if (name->length >= sizeof(obj->name)) {
+            LOG_WRN("Object name too long, truncated");
         }
+        memcpy(obj->name, name->value, len);
+        obj->name[len] = '\0';
         LOG_INF("%s - %u name: %s", bactext_object_type_name(obj->info.type), obj->info.instance, obj->name);
         break;
+        }
 
     default:
         LOG_INF("value tag unknown");
@@ -752,7 +731,6 @@ static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id
     k_mutex_unlock(&devices_objects_lock);
     return 0;
 }
-
 
 /**
  * @brief Get the number of devices currently stored in the table.
@@ -776,9 +754,14 @@ uint8_t get_devices_count(void){
 }
 
 /**
- * @brief Get the number of object of a device.
+ * @brief Get the number of objects of a device.
  *
- * @return Number of object.
+ * The value comes from index 0 of the device's Object_List, read by
+ * update_objects_of_device(). It is 0 until the list has been read.
+ *
+ * @param dev Device entry.
+ *
+ * @return Number of objects of the device.
  */
 uint32_t get_object_count(BAC_DEV *dev){
 
@@ -793,8 +776,9 @@ uint32_t get_object_count(BAC_DEV *dev){
 /**
  * @brief Register the BACnet service handlers used for discovery.
  *
- * Set the handlers for Who-Is, Who-Has, I-Am, ReadProperty (request and ACK), 
- * and the error, abort and reject handlers.
+ * Set the handlers for Who-Is, Who-Has, I-Am, ReadProperty (request and
+ * ACK), ReadPropertyMultiple (ACK and error), and the ReadProperty error,
+ * abort and reject handlers.
  */
 void discovery_init_handlers(void){
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_WHO_IS, handler_who_is);
@@ -883,9 +867,15 @@ int request_read_objects(uint32_t device_id)
  * @param type Object type to read.
  * @param instance Object instance to read.
  *
+ * The values are stored in the device table by the RPM-ACK handler.
+ *
  * @retval 0 The answer was received and decoded.
  * @retval -ENOMEM No invoke ID available or request too big.
  * @retval -ETIMEDOUT No answer within RP_WINDOW_MS.
+ * @retval -EBADMSG The answer could not be decoded.
+ * @retval -EREMOTE The device answered with a BACnet Error.
+ * @retval -ECONNABORTED The device answered with an Abort.
+ * @retval -EPROTO The device answered with a Reject.
  */
 static int read_rpm_sync(BAC_DEV *dev, BACNET_OBJECT_TYPE type, uint32_t instance)
 {
@@ -999,9 +989,11 @@ bool device_copy_from_index(uint8_t index, BAC_DEV *out)
 /**
  * @brief Work handler: read the Object_List of the queued devices.
  *
- * Empty the read queue and, for each device, read its objects. Then update
- * objects_read_state (READ_DONE or READ_ERROR) and read_err. After
- * MISS_LIMIT consecutive timeouts, the device is marked offline.
+ * Empty the read queue and, for each device, read its Object_List, then the
+ * Object_Name and Present_Value of each object (one RPM per object, stop at
+ * the first failure). Then update objects_read_state (READ_DONE or
+ * READ_ERROR) and read_err. After MISS_LIMIT consecutive timeouts, the
+ * device is marked offline.
  *
  * @param work Work item (unused).
  */
@@ -1113,10 +1105,8 @@ static void whois_manual_work_fn(struct k_work *work)
  * @brief Start the BACnet work queue and initialise the work items.
  *
  * Create the dedicated work queue thread (bacnet_wq) and initialise the
- * read, manual Who-Is and periodic Who-Is work items.
- *
- * @note The periodic Who-Is work item is only initialised here. It must be
- *       scheduled elsewhere to start the cycle.
+ * read, manual Who-Is and periodic Who-Is work items. The first periodic
+ * Who-Is cycle is scheduled immediately.
  */
 void bacnet_workqueue_init(void)
 {
