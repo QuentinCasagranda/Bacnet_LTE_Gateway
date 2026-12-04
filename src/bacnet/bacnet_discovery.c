@@ -20,8 +20,9 @@ LOG_MODULE_REGISTER(bacnet_discovery);
 
 // ========== DEVICE AND OBJECT STORAGE ========== 
 static BAC_DEV devices[MAX_DEVICES];
-static BAC_OBJ dev_objects[MAX_DEVICES][MAX_OBJECTS];
+static BASIC_BAC_OBJ devices_objects[MAX_DEVICES][MAX_OBJECTS];
 static K_MUTEX_DEFINE(devices_lock);
+static K_MUTEX_DEFINE(devices_objects_lock);
 
 // ========== WORK AND QUEUES ========== 
 static struct k_work_delayable whois_work;
@@ -448,9 +449,9 @@ static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, 
  * @param object_table address of the pointer to the device object table.
  *  
  */
-static void get_objects_from_dev(BAC_DEV *dev, BASIC_BAC_OBJ **object_table)
+static void get_objects_table_from_dev(BAC_DEV *dev, BASIC_BAC_OBJ **object_table)
 {
-    *object_table = dev_objects[(dev - devices)/sizeof(BAC_DEV)];
+    *object_table = devices_objects[(dev - devices)/sizeof(BAC_DEV)];
 }
 
 /**
@@ -468,14 +469,14 @@ static void get_objects_from_dev(BAC_DEV *dev, BASIC_BAC_OBJ **object_table)
 static bool find_object_of_dev(BAC_DEV *dev, uint16_t type, uint32_t instance, BASIC_BAC_OBJ **object)
 {
     BASIC_BAC_OBJ *objs = NULL;
-    objects_of(dev, &objs);
+    get_objects_table_from_dev(dev, &objs);
 
     k_mutex_lock(&devices_lock, K_FOREVER);
     for (uint16_t i = 0; i < dev->object_count && i < MAX_OBJECTS; i++) {
         if (objs[i].type == type && objs[i].instance == instance) {
             *object = &objs[i];
             k_mutex_unlock(&devices_lock);
-            return true 
+            return true;
         }
     }
     k_mutex_unlock(&devices_lock);
