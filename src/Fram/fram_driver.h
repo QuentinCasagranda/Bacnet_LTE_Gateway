@@ -25,13 +25,13 @@
  * ============================================================ */
 
 #define FRAM_STATE_MAGIC      0x42414331U /* "BAC1" */
-#define FRAM_STATE_VERSION    1U
+#define FRAM_STATE_VERSION    3U          /* Version 3 : quotas a 20 par type */
 
-#define FRAM_MAX_BO           4U
-#define FRAM_MAX_BI           4U
-#define FRAM_MAX_AO           4U
+#define FRAM_MAX_BO           20U
+#define FRAM_MAX_BI           20U
+#define FRAM_MAX_AO           20U
 #define FRAM_MAX_CAL_SLOTS    16U
-#define FRAM_CALENDAR_COUNT   2U
+#define FRAM_CALENDAR_COUNT   20U
 
 typedef struct {
     uint8_t  start_hour;

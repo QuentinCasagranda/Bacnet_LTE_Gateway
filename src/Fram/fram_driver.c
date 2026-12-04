@@ -7,7 +7,7 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/logging/log.h>
 
-#include "Fram/fram_driver.h"
+#include "fram_driver.h"
 
 /* ============================================================
  * CONFIGURATION DU MODULE
