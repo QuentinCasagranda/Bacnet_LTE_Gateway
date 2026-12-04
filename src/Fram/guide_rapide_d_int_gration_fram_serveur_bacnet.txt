@@ -1,0 +1,111 @@
+================================================================================
+   INTEGRATION MODULE FRAM (MB85RS256A) & SERVEUR BACNET SYNCHRONE (ZEPHYR)
+   Branche : dev_fram | Cible : ESP32-S3 | Projet : Bacnet_LTE_Gateway
+================================================================================
+
+1. FICHIERS LIVRES (DANS src/Fram/)
+--------------------------------------------------------------------------------
+- fram_driver.h / fram_driver.c :
+    Pilote SPI pour la memoire FRAM MB85RS256A (32 Ko), gestion de la structure
+    persistante fram_state_t (version 3, 2048 octets, quotas de 20 objets par
+    type : BO, BI, AO et 20 calendriers) avec verification CRC16-CCITT.
+
+- bacnet_server.h / bacnet_server.c :
+    Couche d'interface entre la pile BACnet (requetes Yabe) et la FRAM. Gere
+    les quotas, l'unicite des instances et la sauvegarde synchrone en FRAM
+    des qu'un objet est cree ou modifie (avec rollback si l'ecriture SPI echoue).
+
+
+2. PREREQUIS CONFIGURATION (prj.conf & Devicetree)
+--------------------------------------------------------------------------------
+Etape 2.1 - Ajouter dans prj.conf :
+    CONFIG_SPI=y
+    CONFIG_GPIO=y
+    CONFIG_CRC=y
+    CONFIG_LOG=y
+    CONFIG_CBPRINTF_FP_SUPPORT=y
+
+Etape 2.2 - Verifier dans l'overlay Devicetree (.overlay) :
+    &spi2 {
+        status = "okay";
+        cs-gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
+    };
+
+Etape 2.3 - Ajouter les sources dans CMakeLists.txt :
+    target_sources(app PRIVATE
+        src/Fram/fram_driver.c
+        src/Fram/bacnet_server.c
+    )
+
+
+3. INTEGRATION DANS LE CODE APPLICATIF (ETAPE PAR ETAPE)
+--------------------------------------------------------------------------------
+Etape 3.1 - Inclure les en-tetes dans main.c :
+    #include <zephyr/device.h>
+    #include <zephyr/drivers/spi.h>
+    #include <zephyr/drivers/gpio.h>
+    #include "Fram/fram_driver.h"
+    #include "Fram/bacnet_server.h"
+
+Etape 3.2 - Declarer le bus SPI2 et sa configuration :
+    static const struct device *const spi_dev = DEVICE_DT_GET(DT_NODELABEL(spi2));
+
+    static const struct spi_config spi_cfg = {
+        .frequency = 1000000U,
+        .operation = SPI_WORD_SET(8) | SPI_TRANSFER_MSB,
+        .peripheral = 0,
+        .cs = {
+            .gpio = GPIO_DT_SPEC_GET_BY_IDX(DT_NODELABEL(spi2), cs_gpios, 0),
+            .delay = 0,
+            .cs_is_gpio = true,
+        },
+    };
+
+Etape 3.3 - Initialiser la FRAM puis le serveur BACnet au demarrage (dans main) :
+    if (fram_app_init(spi_dev, &spi_cfg) < 0) {
+        /* Gerer l'erreur d'initialisation SPI / FRAM */
+    }
+
+    if (bacnet_server_init() < 0) {
+        /* Gerer l'erreur d'initialisation bacnet_server */
+    }
+
+Etape 3.4 - Brancher la creation d'objet BACnet (requetes CreateObject Yabe) :
+    Dans le gestionnaire CreateObject de la pile BACnet, appeler :
+
+    uint32_t inst = bacnet_server_create_object_and_save(
+        OBJECT_ANALOG_OUTPUT,     /* ou BO, BI, CALENDAR */
+        requested_instance,
+        Analog_Output_Create,
+        Analog_Output_Delete
+    );
+
+    (Ou utiliser bacnet_server_bind_create_context() +
+     bacnet_server_create_object_cb() avec create_object_process()).
+
+Etape 3.5 - Sauvegarder lors d'un changement de valeur (Present_Value) :
+    fram_state_t *st = fram_app_get_state();
+    st->ao_present_value[slot] = nouvelle_valeur;
+    bacnet_server_sync_and_save_fram();
+
+
+4. REGLES IMPORTANTES POUR EVITER LES BUGS
+--------------------------------------------------------------------------------
+- NE PAS appeler bacnet_server_sync_and_save_fram() ou app_fram_save_state()
+  dans une boucle infinie : sauvegarder uniquement sur creation ou changement
+  effectif de valeur.
+- NE PAS laisser de valeurs forcees au demarrage (ex: ao_present_value[0] = 20.0f)
+  apres fram_app_init(), sinon l'etat restaure depuis la FRAM sera ecrase.
+- Les modules utilisent deja LOG_MODULE_REGISTER(fram_driver, ...) et
+  LOG_MODULE_REGISTER(bacnet_server, ...) : ne pas reutiliser ces noms.
+
+
+5. VALIDATION RAPIDE SUR CARTE
+--------------------------------------------------------------------------------
+1. Compiler et flasher le projet sur l'ESP32-S3.
+2. Verifier au demarrage dans les logs serie :
+   - Detection SPI2 / FRAM OK et restauration (ou init par defaut + CRC16).
+   - "Capacites FRAM : BO=20, BI=20, AO=20, CAL=20".
+3. Depuis Yabe, envoyer une requete CreateObject (ex. Analog Output) :
+   - Verifier dans les logs : "Creation synchrone FRAM OK" puis "FRAM WRITE OK".
+================================================================================
