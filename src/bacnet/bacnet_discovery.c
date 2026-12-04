@@ -157,24 +157,18 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
                 } else if (data.array_index >= 1 && value.tag == BACNET_APPLICATION_TAG_OBJECT_ID &&
                            rp_dev != NULL && data.array_index <= MAX_OBJECTS) {
 
-                    // int rc = get_object_of_dev_by_index(rp_dev,data.array_index - 1, &obj);
-                    // if (rc < 0){
-                    //     LOG_ERR("Cannot write object info : %i", rc);
-                    //     result = rc; 
-                    // }else
-                    // {
-                    //     k_mutex_lock(&devices_objects_lock, K_FOREVER);
-                    //     obj->info.type = value.type.Object_Id.type;
-                    //     obj->info.instance = value.type.Object_Id.instance;
-                    //     k_mutex_unlock(&devices_objects_lock);
-                    //     result = 0;
-                    // }
-                    
-                    rp_dev->objects[data.array_index - 1].type =
-                        value.type.Object_Id.type;
-                    rp_dev->objects[data.array_index - 1].instance =
-                        value.type.Object_Id.instance;
-                    result = 0;
+                    int rc = get_object_of_dev_by_index(rp_dev,data.array_index - 1, &obj);
+                    if (rc < 0){
+                        LOG_ERR("Cannot write object info : %i", rc);
+                        result = rc; 
+                    }else
+                    {
+                        k_mutex_lock(&devices_objects_lock, K_FOREVER);
+                        obj->info.type = value.type.Object_Id.type;
+                        obj->info.instance = value.type.Object_Id.instance;
+                        k_mutex_unlock(&devices_objects_lock);
+                        result = 0;
+                    }
                 }
             }
         }
@@ -916,17 +910,20 @@ static void update_objects_work_fn(struct k_work *work)
     uint32_t id;
 
     while (k_msgq_get(&read_q, &id, K_NO_WAIT) == 0) {
-        BAC_DEV *dev = NULL; 
-        int ret = get_device_from_device_id(id, &dev);
+        BAC_DEV *device = NULL;
+        BASIC_BAC_OBJ obj;
+        int ret = get_device_from_device_id(id, &device);
         if (ret < 0)
         {
             LOG_ERR("Cannot find device : %i", ret);
         }
 
         if (ret == 0) {  
-            ret = update_objects_of_device(dev);
-            for (uint32_t i = 0; i < dev->object_count && i < MAX_OBJECTS; i++) {
-            int rc = read_rpm_sync(dev, dev->objects[i].type, dev->objects[i].instance);
+            ret = update_objects_of_device(device);
+            uint32_t object_count = get_object_count(device);
+            for (uint32_t i = 0; i < object_count && i < MAX_OBJECTS; i++) {
+                copy_object_of_dev_by_index(device, i, &obj);
+            int rc = read_rpm_sync(device, obj.info.type, obj.info.instance);
             if (rc < 0) {
                 LOG_ERR("RPM failed on object %u: %d", i, rc);
                 break;
@@ -935,11 +932,11 @@ static void update_objects_work_fn(struct k_work *work)
         }
         
         k_mutex_lock(&devices_lock, K_FOREVER);
-        if (dev != NULL) {
-            dev->objects_read_state = (ret == 0) ? READ_DONE : READ_ERROR;
-            dev->read_err = ret;
-            if (ret == -ETIMEDOUT && ++dev->miss_count >= MISS_LIMIT) {
-                dev->online = false;
+        if (device != NULL) {
+            device->objects_read_state = (ret == 0) ? READ_DONE : READ_ERROR;
+            device->read_err = ret;
+            if (ret == -ETIMEDOUT && ++device->miss_count >= MISS_LIMIT) {
+                device->online = false;
             }
         }
         k_mutex_unlock(&devices_lock);

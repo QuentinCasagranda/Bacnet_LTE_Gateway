@@ -305,11 +305,13 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
 										void *user_data)
 {
 
-    BAC_DEV device;
+    BAC_DEV *device = NULL;
+    BASIC_BAC_OBJ obj;
+    uint32_t object_count = 0;
     static char *json_buf = NULL;
     static size_t json_buf_size = 0;
-    size_t json_size;
-    size_t offset;
+    size_t json_size = 0;
+    size_t offset = 0;
 
 	ARG_UNUSED(request_ctx);
     ARG_UNUSED(user_data);
@@ -337,72 +339,85 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
         return 0;
     }
 
-	if(!device_copy_from_device_id(id, &device)){
-    	LOG_ERR("Failed to copy device");
-	}	
+	int rc = get_device_from_device_id(id, &device);
+    if (rc < 0)
+    {
+    	LOG_ERR("Failed to get device : %i", rc);
+        object_count = 0; 
+	}else
+    {
+        object_count = get_object_count(device);
+        LOG_INF("object_count: %u", object_count);
+    }
+    	
     
+    if (object_count)
+    {
+    
+        /* '[' + ']' + '\0' */
+        json_size = 3;
 
-    /* '[' + ']' + '\0' */
-    json_size = 3;
+        // Dynamically calculate the buffer size
+        for (uint32_t i = 0; i < object_count && i < MAX_OBJECTS; i++) {
+            copy_object_of_dev_by_index(device, i, &obj);
+            json_size += snprintf(
+                NULL,
+                0,
+                "%s{\"object_type\":\"%s\",\"object_instance\":%u}",
+                (i == 0) ? "" : ",",
+                bactext_object_type_name(obj.info.type),
+                obj.info.instance);
+        }
 
-	// Dynamically calculate the buffer size
-    for (uint32_t i = 0; i < device.object_count && i < MAX_OBJECTS; i++) {
-        json_size += snprintf(
-            NULL,
-            0,
-            "%s{\"object_type\":\"%s\",\"object_instance\":%u}",
-            (i == 0) ? "" : ",",
-            bactext_object_type_name(device.objects[i].type),
-            device.objects[i].instance);
+        if (json_size != json_buf_size) {
+            if (json_buf == NULL)
+            {
+                json_buf = k_malloc(json_size);
+                if (json_buf == NULL) {
+                    LOG_ERR("Failed to allocate JSON buffer");
+                    return -ENOMEM;
+                }else
+                {
+                    json_buf_size = json_size;
+                }
+            }else
+            {
+                char *new_buf = k_realloc(json_buf, json_size);
+
+                if (new_buf == NULL) {
+                    LOG_ERR("Failed to resize JSON buffer");
+                    return -ENOMEM;
+                }
+
+                json_buf = new_buf;
+                json_buf_size = json_size;
+            }
+            
+        }
+        
+        
+        offset = 0;
+
+        offset += snprintf(json_buf + offset,
+                        json_size - offset,
+                        "[");
+
+        //	write the devices infos in the buffer
+        for (uint32_t i = 0; i < object_count && i < MAX_OBJECTS; i++) {
+            copy_object_of_dev_by_index(device, i, &obj);
+            offset += snprintf(
+                json_buf + offset,
+                json_size - offset,
+                "%s{\"object_type\":\"%s\",\"object_instance\":%u}",
+                (i == 0) ? "" : ",",
+                bactext_object_type_name(obj.info.type),
+                obj.info.instance);
+        }
+
+        offset += snprintf(json_buf + offset,
+                        json_size - offset,
+                        "]");
     }
-
-	if (json_size > json_buf_size) {
-		if (json_buf == NULL)
-		{
-			json_buf = k_malloc(json_size);
-			if (json_buf == NULL) {
-				LOG_ERR("Failed to allocate JSON buffer");
-				return -ENOMEM;
-			}else
-			{
-				json_buf_size = json_size;
-			}
-		}else
-		{
-			char *new_buf = k_realloc(json_buf, json_size);
-
-			if (new_buf == NULL) {
-				LOG_ERR("Failed to resize JSON buffer");
-				return -ENOMEM;
-			}
-
-			json_buf = new_buf;
-			json_buf_size = json_size;
-		}
-		
-	}
-	
-    offset = 0;
-
-    offset += snprintf(json_buf + offset,
-                       json_size - offset,
-                       "[");
-
-	//	write the devices infos in the buffer
-    for (uint32_t i = 0; i < device.object_count && i < MAX_OBJECTS; i++) {
-        offset += snprintf(
-            json_buf + offset,
-            json_size - offset,
-            "%s{\"object_type\":\"%s\",\"object_instance\":%u}",
-            (i == 0) ? "" : ",",
-            bactext_object_type_name(device.objects[i].type),
-            device.objects[i].instance);
-    }
-
-    offset += snprintf(json_buf + offset,
-                       json_size - offset,
-                       "]");
-
     response_ctx->body = json_buf;
     response_ctx->body_len = offset;
     response_ctx->final_chunk = true;

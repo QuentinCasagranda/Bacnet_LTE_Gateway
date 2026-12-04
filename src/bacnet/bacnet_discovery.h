@@ -44,7 +44,6 @@ typedef struct bacnet_device
     bool seen;            /* a répondu pendant le cycle en cours */
     uint8_t miss_count;   /* cycles consécutifs sans I-Am */
     BACNET_ADDRESS bac_addr;
-    BACNET_OBJECT_ID objects[MAX_OBJECTS];
     uint32_t object_count;
     int64_t last_seen;
     bool online;
