@@ -2,6 +2,7 @@
 const openDevices = new Set();      // devices dépliés (conservés lors d'un refresh)
 const objectsCache = new Map();     // device_id -> liste d'objets déjà reçue
 let devicesCache = [];
+const propertyCache = new Map();    // "device/type/instance" -> { name, value }
 
 /* Petit helper : crée un élément sans jamais passer par innerHTML */
 function el(tag, props = {}, ...children) {
@@ -27,8 +28,40 @@ async function fetchUptime() {
 	} catch (e) { console.error(e.message); }
 }
 
+/* ---------- Nom + valeur d'un objet ---------- */
+function formatValue(v) {
+	return Number.isInteger(v) ? String(v) : Number(v).toFixed(2);
+}
+
+function showProperty(chip, instance, prop) {
+	chip.textContent = `${instance} · ${prop.name} = ${formatValue(prop.value)}`;
+	chip.title = prop.name;
+}
+
+async function fetchProperty(deviceId, type, instance, chip) {
+	const key = `${deviceId}/${type}/${instance}`;
+	chip.textContent = `${instance} · …`;
+	try {
+		const params = new URLSearchParams({ device_id: deviceId, object_type: type, object_instance: instance });
+		const prop = await (await api(`/bacnet/object/property?${params}`)).json();
+		propertyCache.set(key, prop);
+		showProperty(chip, instance, prop);
+	} catch (e) {
+		console.error(e.message);
+		chip.textContent = `${instance} · ?`;
+	}
+}
+
+function objectChip(deviceId, type, instance) {
+	const chip = el("button", { type: "button", className: "chip" }, String(instance));
+	const cached = propertyCache.get(`${deviceId}/${type}/${instance}`);
+	if (cached) showProperty(chip, instance, cached);
+	chip.addEventListener("click", () => fetchProperty(deviceId, type, instance, chip));
+	return chip;
+}
+
 /* ---------- Objets d'un device ---------- */
-function renderObjects(body, objects) {
+function renderObjects(body, objects, deviceId) {
 	body.replaceChildren();
 	if (!objects.length) {
 		body.append(el("div", { className: "status" }, "Aucun objet lu pour le moment."));
@@ -40,7 +73,7 @@ function renderObjects(body, objects) {
 
 	Object.keys(groups).sort().forEach(type => {
 		const chips = el("div", { className: "chips" },
-			...groups[type].sort((a, b) => a - b).map(n => el("span", { className: "chip" }, String(n))));
+			...groups[type].sort((a, b) => a - b).map(n => objectChip(deviceId, type, n)));
 		body.append(el("div", { className: "group" },
 			el("div", { className: "type" }, type, el("small", {}, `(${groups[type].length})`)),
 			chips));
@@ -59,7 +92,7 @@ async function loadObjects(deviceId, body) {
 			const objects = await (await api(`/bacnet/objects?device_id=${deviceId}`)).json();
 			if (objects.length) {
 				objectsCache.set(deviceId, objects);
-				renderObjects(body, objects);
+				renderObjects(body, objects, deviceId);
 				return;
 			}
 		} catch (e) { console.error(e.message); }
@@ -90,7 +123,7 @@ function renderDevices() {
 		if (openDevices.has(d.device_id)) {          // restaure l'état après un refresh
 			details.open = true;
 			if (objectsCache.has(d.device_id) && d.online){
-				renderObjects(body, objectsCache.get(d.device_id));
+				renderObjects(body, objectsCache.get(d.device_id), d.device_id);
 			}
 			else{
 				body.append(el("div", { className: "status" }, "Device offline..."));

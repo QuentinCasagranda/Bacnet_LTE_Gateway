@@ -33,6 +33,8 @@ typedef struct bacnet_object {
         float real;               /* analog objects */
         uint32_t uint;            /* binary / multi-state (enumerated) */
     } value;
+    uint8_t value_tag;            /* BACNET_APPLICATION_TAG_* of value,
+                                   * BACNET_APPLICATION_TAG_NULL = no value yet */
 } BASIC_BAC_OBJ;
 
 
@@ -58,6 +60,8 @@ void discovery_init_handlers(void);
 int get_objects_from_device(BAC_DEV *dev);
 
 int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *object);
+
+bool copy_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_OBJ *object);
 
 int request_read_objects(uint32_t device_id);
 

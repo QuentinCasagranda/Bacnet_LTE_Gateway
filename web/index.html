@@ -188,7 +188,12 @@ input[type=search] {
   padding: 1px 8px; 
   border-radius: 10px; 
   background: var(--accent-bg);
-  color: var(--accent); font-size: .85rem; font-variant-numeric: tabular-nums; 
+  color: var(--accent); font-size: .85rem; font-variant-numeric: tabular-nums;
+  border: 1px solid transparent;
+}
+
+.chip:hover {
+  border-color: var(--accent);
 }
 
 @media (max-width: 520px) { 

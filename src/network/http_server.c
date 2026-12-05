@@ -24,6 +24,10 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(http_server, LOG_LEVEL_DBG);
 
+char *json_buf = NULL;   
+size_t json_buf_size = 0;
+
+
 struct read_objects_command {
     int32_t device_id;
 };
@@ -31,7 +35,6 @@ struct read_objects_command {
 static const struct json_obj_descr read_objects_command_descr[] = {
     JSON_OBJ_DESCR_PRIM(struct read_objects_command, device_id, JSON_TOK_NUMBER),
 };
-
 
 struct led_command {
 	int led_num;
@@ -74,6 +77,40 @@ static struct http_resource_detail_static main_js_gz_resource_detail = {
 	.static_data = main_js_gz,
 	.static_data_len = sizeof(main_js_gz),
 };
+
+static bool get_query_param(const char *url, const char *name,
+                            char *out, size_t out_len)
+{
+    const char *q = strchr(url, '?');
+    if (q == NULL || out_len == 0) {
+        return false;
+    }
+    q++; /* skip the '?' */
+
+    size_t name_len = strlen(name);
+
+    while (*q != '\0') {
+        // Check that the name is exactly the same
+        if (strncmp(q, name, name_len) == 0 && q[name_len] == '=') {
+            const char *val = q + name_len + 1;
+            size_t len = strcspn(val, "&");   // The value stop at the '&' 
+            if (len >= out_len) {
+                len = out_len - 1;
+            }
+            memcpy(out, val, len);
+            out[len] = '\0';
+            return true;
+        }
+        // Check the other parameters of the url 
+        q = strchr(q, '&');
+        if (q == NULL) {
+            break;
+        }
+        q++;
+    }
+    return false;
+}
+
 
 static int uptime_handler(struct http_client_ctx *client, enum http_transaction_status status,
 			  const struct http_request_ctx *request_ctx,
@@ -185,8 +222,6 @@ static int bacnet_handler(struct http_client_ctx *client,
                           void *user_data)
 {
     BAC_DEV *devices = NULL;
-    static char *json_buf = NULL;
-    static size_t json_buf_size = 0;
     unsigned count;
     size_t json_size;
     size_t offset;
@@ -310,8 +345,6 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
     BAC_DEV *device = NULL;
     BASIC_BAC_OBJ obj;
     uint32_t object_count = 0;
-    static char *json_buf = NULL;
-    static size_t json_buf_size = 0;
     size_t json_size = 0;
     size_t offset = 0;
 
@@ -323,53 +356,189 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
     }
 
     LOG_INF("url: %s", client->url_buffer);   /* pour voir ce que ta version fournit */
-
-    const char *q = strchr(client->url_buffer, '?');
-    uint32_t id = 0;
-
-    if (q != NULL) {
-        const char *p = strstr(q, "device_id=");
-        if (p != NULL) {
-            id = strtoul(p + strlen("device_id="), NULL, 10);
-        }
-    }
-    if (id == 0) {
+    char param_buff[32];
+    
+    if (!get_query_param(client->url_buffer, "device_id", param_buff, 32)) {
         return -EINVAL;
     }
+    uint32_t id = strtoul(param_buff, NULL , 10);
 
-    if (status != HTTP_SERVER_REQUEST_DATA_FINAL) {
-        return 0;
-    }
 
 	int rc = get_device_from_device_id(id, &device);
     if (rc < 0)
     {
     	LOG_ERR("Failed to get device : %i", rc);
-        object_count = 0; 
-	}else
-    {
-        object_count = get_object_count(device);
-        LOG_INF("object_count: %u", object_count);
-    }
-    	
+        response_ctx->status = HTTP_404_NOT_FOUND;
+        response_ctx->final_chunk = true;
+        return 0;
+	}
     
-    if (object_count)
-    {
+    object_count = get_object_count(device);
+    LOG_INF("object_count: %u", object_count);
     
-        /* '[' + ']' + '\0' */
-        json_size = 3;
+      
+    // '[' + ']' + '\0' 
+    json_size = 3;
 
-        // Dynamically calculate the buffer size
-        for (uint32_t i = 0; i < object_count && i < MAX_OBJECTS; i++) {
-            copy_object_of_dev_by_index(device, i, &obj);
+    // Dynamically calculate the buffer size
+    for (uint32_t i = 0; i < object_count && i < MAX_OBJECTS; i++) {
+        copy_object_of_dev_by_index(device, i, &obj);
+        json_size += snprintf(
+            NULL,
+            0,
+            "%s{\"object_type\":\"%s\",\"object_instance\":%u}",
+            (i == 0) ? "" : ",",
+            bactext_object_type_name(obj.info.type),
+            obj.info.instance);
+    }
+
+    if (json_size != json_buf_size) {
+        if (json_buf == NULL)
+        {
+            json_buf = k_malloc(json_size);
+            if (json_buf == NULL) {
+                LOG_ERR("Failed to allocate JSON buffer");
+                return -ENOMEM;
+            }else
+            {
+                json_buf_size = json_size;
+            }
+        }else
+        {
+            char *new_buf = k_realloc(json_buf, json_size);
+
+            if (new_buf == NULL) {
+                LOG_ERR("Failed to resize JSON buffer");
+                return -ENOMEM;
+            }
+
+            json_buf = new_buf;
+            json_buf_size = json_size;
+        }
+        
+    }
+    
+    
+    offset = 0;
+
+    offset += snprintf(json_buf + offset,
+                    json_size - offset,
+                    "[");
+
+    //	write the devices infos in the buffer
+    for (uint32_t i = 0; i < object_count && i < MAX_OBJECTS; i++) {
+        copy_object_of_dev_by_index(device, i, &obj);
+        offset += snprintf(
+            json_buf + offset,
+            json_size - offset,
+            "%s{\"object_type\":\"%s\",\"object_instance\":%u}",
+            (i == 0) ? "" : ",",
+            bactext_object_type_name(obj.info.type),
+            obj.info.instance);
+    }
+
+    offset += snprintf(json_buf + offset,
+                    json_size - offset,
+                    "]");
+    
+    response_ctx->body = json_buf;
+    response_ctx->body_len = offset;
+    response_ctx->final_chunk = true;
+
+
+    return 0;
+}
+
+static struct http_resource_detail_dynamic bacnet_get_objects_resource_detail = {
+	.common = {
+			.type = HTTP_RESOURCE_TYPE_DYNAMIC,
+			.bitmask_of_supported_http_methods = BIT(HTTP_GET),
+		},
+	.cb = bacnet_get_objects_handler,
+	.user_data = NULL,
+};
+
+static int bacnet_get_object_property_handler(struct http_client_ctx *client,
+										enum http_transaction_status status,
+										const struct http_request_ctx *request_ctx,
+										struct http_response_ctx *response_ctx,
+										void *user_data)
+{
+
+    BAC_DEV *device = NULL;
+    BASIC_BAC_OBJ obj;
+    size_t json_size = 0;
+    size_t offset = 0;
+
+	ARG_UNUSED(request_ctx);
+    ARG_UNUSED(user_data);
+
+    if (status != HTTP_SERVER_REQUEST_DATA_FINAL) {
+        return 0;
+    }
+
+    LOG_INF("url: %s", client->url_buffer);  
+    char param_buff[32];
+    
+    if (!get_query_param(client->url_buffer, "device_id", param_buff, 32)) {
+        return -EINVAL;
+    }
+    uint32_t id = strtoul(param_buff, NULL , 10);
+
+    if (!get_query_param(client->url_buffer, "object_type", param_buff, 32)) {
+        return -EINVAL;
+    }
+    uint32_t type;
+    if (!bactext_object_type_index(param_buff, &type)){
+        return -EINVAL;
+    }
+
+    if (!get_query_param(client->url_buffer, "object_instance", param_buff, 32)) {
+        return -EINVAL;
+    }
+    uint32_t instance = strtoul(param_buff, NULL , 10);
+
+	int rc = get_device_from_device_id(id, &device);
+    if (rc < 0 || device == NULL)
+    {
+    	LOG_ERR("Failed to get device : %i", rc);
+        response_ctx->status = HTTP_404_NOT_FOUND;
+        response_ctx->final_chunk = true;
+        return 0;
+	}
+
+    const BACNET_OBJECT_ID obj_id = {
+        .type = type,
+        .instance = instance
+    };
+
+    if (!copy_object_of_dev(device, obj_id, &obj))
+    {
+        response_ctx->status = HTTP_404_NOT_FOUND;
+        response_ctx->final_chunk = true;
+        return 0;
+    }
+
+    {
+        /* '\0' */
+        json_size = 1;
+        if(obj.value_tag == BACNET_APPLICATION_TAG_REAL){
+
             json_size += snprintf(
                 NULL,
                 0,
-                "%s{\"object_type\":\"%s\",\"object_instance\":%u}",
-                (i == 0) ? "" : ",",
-                bactext_object_type_name(obj.info.type),
-                obj.info.instance);
+                "{\"name\":\"%s\",\"value\":%f}",
+                obj.name,
+                (double)obj.value.real);
+        }else{
+           json_size += snprintf(
+                NULL,
+                0,
+                "{\"name\":\"%s\",\"value\":%u}",
+                obj.name,
+                obj.value.uint);
         }
+
 
         if (json_size != json_buf_size) {
             if (json_buf == NULL)
@@ -398,27 +567,21 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
         }
         
         
-        offset = 0;
-
-        offset += snprintf(json_buf + offset,
-                        json_size - offset,
-                        "[");
-
-        //	write the devices infos in the buffer
-        for (uint32_t i = 0; i < object_count && i < MAX_OBJECTS; i++) {
-            copy_object_of_dev_by_index(device, i, &obj);
-            offset += snprintf(
-                json_buf + offset,
-                json_size - offset,
-                "%s{\"object_type\":\"%s\",\"object_instance\":%u}",
-                (i == 0) ? "" : ",",
-                bactext_object_type_name(obj.info.type),
-                obj.info.instance);
+        if(obj.value_tag == BACNET_APPLICATION_TAG_REAL){
+            offset = snprintf(
+                json_buf,
+                json_size,
+                "{\"name\":\"%s\",\"value\":%f}",
+                obj.name,
+                (double)obj.value.real);
+        }else{
+            offset = snprintf(
+                json_buf,
+                json_size,
+                "{\"name\":\"%s\",\"value\":%u}",
+                obj.name,
+                obj.value.uint);
         }
-
-        offset += snprintf(json_buf + offset,
-                        json_size - offset,
-                        "]");
     }
     response_ctx->body = json_buf;
     response_ctx->body_len = offset;
@@ -428,15 +591,14 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
     return 0;
 }
 
-static struct http_resource_detail_dynamic bacnet_get_objects_resource_detail = {
+static struct http_resource_detail_dynamic bacnet_get_object_property_resource_detail = {
 	.common = {
 			.type = HTTP_RESOURCE_TYPE_DYNAMIC,
 			.bitmask_of_supported_http_methods = BIT(HTTP_GET),
 		},
-	.cb = bacnet_get_objects_handler,
+	.cb = bacnet_get_object_property_handler,
 	.user_data = NULL,
 };
-
 
 static int bacnet_read_objects_handler(struct http_client_ctx *client,
                                enum http_transaction_status status,
@@ -539,6 +701,8 @@ HTTP_RESOURCE_DEFINE(bacnet_resource, http_service, "/bacnet", &bacnet_resource_
 HTTP_RESOURCE_DEFINE(bacnet_read_objects_resource, http_service, "/bacnet/read", &bacnet_read_objects_detail);
 
 HTTP_RESOURCE_DEFINE(bacnet_get_objects_resource, http_service, "/bacnet/objects", &bacnet_get_objects_resource_detail);
+
+HTTP_RESOURCE_DEFINE(bacnet_get_object_property_resource, http_service, "/bacnet/object/property", &bacnet_get_object_property_resource_detail);
 
 HTTP_RESOURCE_DEFINE(bacnet_whois_resource, http_service, "/bacnet/whois", &bacnet_whois_detail);
 

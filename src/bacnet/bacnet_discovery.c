@@ -612,6 +612,36 @@ static bool get_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_O
 }
 
 /**
+ * @brief Copy an object of a device, searching by its type and instance.
+ *
+ * Search the first object_count entries of the device's object table.
+ *
+ * @param dev Device to search in.
+ * @param obj_id Type and instance of the object to find.
+ * @param object Copy of the object entry.
+ *
+ * @retval true The object was copied.
+ * @retval false The device has no such object.
+ */
+bool copy_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_OBJ *object)
+{
+    BASIC_BAC_OBJ *objs = NULL;
+    get_objects_table_from_dev(dev, &objs);
+
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    for (uint32_t i = 0; i < dev->object_count && i < MAX_OBJECTS; i++) {
+        if (objs[i].info.type == obj_id.type && objs[i].info.instance == obj_id.instance) {
+            *object = objs[i];
+            k_mutex_unlock(&devices_objects_lock);
+            return true;
+        }
+    }
+    k_mutex_unlock(&devices_objects_lock);
+    return false;
+}
+
+
+/**
  * @brief Copy an object of a device, searching by position.
  *
  * @param dev Device to read from.
@@ -701,14 +731,27 @@ static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id
     {
     case BACNET_APPLICATION_TAG_REAL:
         obj->value.real = value->type.Real;
+        obj->value_tag = BACNET_APPLICATION_TAG_REAL;
         LOG_INF("%s - %u value: %.2f", bactext_object_type_name(obj->info.type), obj->info.instance, (double)obj->value.real);
         break;
 
     case BACNET_APPLICATION_TAG_ENUMERATED:
         obj->value.uint = value->type.Enumerated;
+        obj->value_tag = BACNET_APPLICATION_TAG_ENUMERATED;
         LOG_INF("%s - %u value: %u", bactext_object_type_name(obj->info.type), obj->info.instance, obj->value.uint);
         break;
-    
+
+    case BACNET_APPLICATION_TAG_UNSIGNED_INT:
+        obj->value.uint = (uint32_t)value->type.Unsigned_Int;
+        obj->value_tag = BACNET_APPLICATION_TAG_UNSIGNED_INT;
+        LOG_INF("%s - %u value: %u", bactext_object_type_name(obj->info.type), obj->info.instance, obj->value.uint);
+        break;
+
+    case BACNET_APPLICATION_TAG_BOOLEAN:
+        obj->value.uint = value->type.Boolean ? 1 : 0;
+        obj->value_tag = BACNET_APPLICATION_TAG_BOOLEAN;
+        break;
+
     case BACNET_APPLICATION_TAG_CHARACTER_STRING:
         {
         const BACNET_CHARACTER_STRING *name = &value->type.Character_String;
