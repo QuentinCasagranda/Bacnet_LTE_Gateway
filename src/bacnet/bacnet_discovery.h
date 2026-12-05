@@ -16,7 +16,7 @@
 
 #define WHOIS_PERIOD_MS   (10 * 60 * 1000)
 #define WHOIS_WINDOW_MS    5000   /* délai laissé aux I-Am */
-#define MANUAL_WHOIS_MIN_INTERVAL_MS 2000
+#define MANUAL_WHOIS_MIN_INTERVAL_MS 10000
 #define MISS_LIMIT             2  /* cycles ratés avant offline */
 #define PURGE_AFTER_MS    (60 * 60 * 1000)
 
@@ -54,14 +54,23 @@ typedef struct bacnet_device
 
 
 void discovery_init_handlers(void);
+
 int get_objects_from_device(BAC_DEV *dev);
+
 int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *object);
+
 int request_read_objects(uint32_t device_id);
+
 bool device_copy_from_device_id(uint32_t device_id, BAC_DEV *out);
+
 int get_device_from_device_id(uint32_t device_id, BAC_DEV **dev);
+
 bool device_copy_from_index(uint8_t index, BAC_DEV *out);
+
 uint8_t get_devices_count(void);
+
 uint32_t get_object_count(BAC_DEV *dev);
+
 int request_whois(void);
 
 void bacnet_workqueue_init(void);

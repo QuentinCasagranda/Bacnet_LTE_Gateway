@@ -223,14 +223,15 @@ static int bacnet_handler(struct http_client_ctx *client,
         json_size += snprintf(
             NULL,
             0,
-            "%s{\"device_id\":%" PRIu32 ",\"max_apdu\":%u,\"network\":%u}",
+            "%s{\"device_id\":%" PRIu32 ",\"max_apdu\":%u,\"network\":%u,\"online\":%s}",
             (i == 0) ? "" : ",",
             devices[i].device_id,
             devices[i].max_apdu,
-            devices[i].bac_addr.net);
+            devices[i].bac_addr.net,
+            (devices[i].online?"true":"false"));
     }
 
-	if (json_size > json_buf_size) {
+	if (json_size != json_buf_size) {
 		if (json_buf == NULL)
 		{
 			json_buf = k_malloc(json_size);
@@ -269,11 +270,12 @@ static int bacnet_handler(struct http_client_ctx *client,
         offset += snprintf(
             json_buf + offset,
             json_size - offset,
-            "%s{\"device_id\":%" PRIu32 ",\"max_apdu\":%u,\"network\":%u}",
+            "%s{\"device_id\":%" PRIu32 ",\"max_apdu\":%u,\"network\":%u,\"online\":%s}",
             (i == 0) ? "" : ",",
             devices[i].device_id,
             devices[i].max_apdu,
-            devices[i].bac_addr.net);
+            devices[i].bac_addr.net,
+            (devices[i].online?"true":"false"));
     }
 
     offset += snprintf(json_buf + offset,

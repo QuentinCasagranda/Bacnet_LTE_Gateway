@@ -811,7 +811,7 @@ int request_whois(void)
     int64_t now = k_uptime_get();
 
     if (now - last_manual_whois < MANUAL_WHOIS_MIN_INTERVAL_MS) {
-        return -EBUSY;                 /* anti-spam */
+        return -EBUSY;                 
     }
     last_manual_whois = now;
     k_work_submit_to_queue(&bacnet_wq, &whois_manual_work);
@@ -1097,7 +1097,7 @@ static void whois_work_fn(struct k_work *work)
 static void whois_manual_work_fn(struct k_work *work)
 {
     ARG_UNUSED(work);
-    Send_WhoIs(-1, -1);
+    k_work_reschedule_for_queue(&bacnet_wq, &whois_work, K_NO_WAIT);
     LOG_INF("Manual Who-Is sent");
 }
 

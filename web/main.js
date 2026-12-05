@@ -84,18 +84,24 @@ function renderDevices() {
 		const details = el("details", { className: "device" },
 			el("summary", {},
 				el("span", { className: "id" }, `Device ${d.device_id}`),
-				el("span", { className: "meta" }, `réseau ${d.network} · APDU ${d.max_apdu}`)),
+				el("span", { className: "meta" }, el("span", { id : `online${d.online}` }, `online`), ` · réseau ${d.network} · APDU ${d.max_apdu}`)),
 			body);
 
 		if (openDevices.has(d.device_id)) {          // restaure l'état après un refresh
 			details.open = true;
-			if (objectsCache.has(d.device_id)) renderObjects(body, objectsCache.get(d.device_id));
+			if (objectsCache.has(d.device_id) && d.online){
+				renderObjects(body, objectsCache.get(d.device_id));
+			}
+			else{
+				body.append(el("div", { className: "status" }, "Device offline..."));
+			}	
 		}
 		details.addEventListener("toggle", () => {
 			if (details.open) {
 				openDevices.add(d.device_id);
-				loadObjects(d.device_id, body);
-			} else {
+				if(d.online) loadObjects(d.device_id, body);
+			} 
+			else {
 				openDevices.delete(d.device_id);
 			}
 		});
