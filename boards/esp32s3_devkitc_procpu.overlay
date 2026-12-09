@@ -1,5 +1,3 @@
-
-
 #include <zephyr/dt-bindings/pwm/pwm.h>
 
 /{
@@ -8,6 +6,16 @@
         led-blue = &led_blue;
         led-yellow = &led_yellow;
         button-0 = &button_0;
+    };
+
+    buttons {
+		compatible = "gpio-keys";
+        polling-mode;
+
+        button_led: gpio5 {
+            gpios = <&gpio0 5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "LED Button";
+        };
     };
 
     custom-bo {
@@ -41,16 +49,6 @@
         };
     };
 
-    buttons {
-		compatible = "gpio-keys";
-        polling-mode;
-
-        button_led: gpio5 {
-            gpios = <&gpio0 5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-			label = "LED Button";
-        };
-    };
-
     leds {
         compatible = "gpio-leds";
 
@@ -58,7 +56,7 @@
           gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
         };
     };
-    
+
 };
 
 &pinctrl {
@@ -70,6 +68,14 @@
 		group1 {
 			pinmux = <LEDC_CH1_GPIO2>;
 			output-enable;
+		};
+	};
+
+	spi3_w5500_default: spi3_w5500_default {
+		group1 {
+			pinmux = <SPIM3_SCLK_GPIO12>,
+			         <SPIM3_MOSI_GPIO14>,
+			         <SPIM3_MISO_GPIO13>;
 		};
 	};
 
@@ -101,6 +107,23 @@
 	channel1@1 {
 		reg = <0x1>;
 		timer = <0>;
+	};
+};
+
+&spi3 {
+	status = "okay";
+	pinctrl-0 = <&spi3_w5500_default>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;
+
+	w5500: w5500@0 {
+		compatible = "wiznet,w5500";
+		reg = <0>;
+		spi-max-frequency = <2000000>; /* À augmenter si besoin de réduire la latence*/
+		int-gpios = <&gpio0 4 GPIO_ACTIVE_LOW>;
+		reset-gpios = <&gpio0 16 GPIO_ACTIVE_LOW>;
+		local-mac-address = [00 08 dc 01 02 03];
+		status = "okay";
 	};
 };
 

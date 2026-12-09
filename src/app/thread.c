@@ -6,6 +6,7 @@
 #include "network/http_server.h"
 #include "bacnet/bacnet_client.h"
 #include "bacnet/bacnet_discovery.h"
+#include "network/ethernet.h"
 #ifdef CONFIG_CUSTOM_ANALOG_OUTPUT
 #include "analog_output.h"
 #endif
@@ -20,8 +21,14 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(threads, LOG_LEVEL_DBG);
 
+/* Le reseau est disponible des que le Wi-Fi OU l'Ethernet est connecte */
+static inline bool network_available(void){
+    return wifi_connected || ethernet_connected;
+}
+
 // Threads creation
 K_THREAD_DEFINE(wifi_thread, WIFI_STACK_SIZE, wifi_task, NULL, NULL, NULL, 8, 0, 0);
+K_THREAD_DEFINE(ethernet_thread, ETHERNET_STACK_SIZE, ethernet_task, NULL, NULL, NULL, 8, 0, 0);
 K_THREAD_DEFINE(modem_thread, MODEM_STACK_SIZE, modem_task, NULL, NULL, NULL, 8, 0, 0);
 // K_THREAD_DEFINE(bacnet_server_thread, BACNET_SERVER_STACK_SIZE, bacnet_server_thread_fn, NULL, NULL, NULL, 8, 0, 0);
 K_THREAD_DEFINE(bacnet_device_thread, BACNET_DEVICE_STACK_SIZE, bacnet_device_thread_fn, NULL, NULL, NULL, 8, 0, 0);
