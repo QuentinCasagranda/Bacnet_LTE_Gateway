@@ -177,6 +177,7 @@ int main(void)
 
     bool port_initialized = false;
 
+    k_sleep(K_SECONDS(50));
     LOG_INF("BACnet Device: %s", Device_Name);
     LOG_INF("BACnet Stack Version " BACNET_VERSION_TEXT);
     LOG_INF("BACnet Stack Max APDU: %d", MAX_APDU);

@@ -112,3 +112,8 @@
     pinctrl-names = "default";
 };
 
+/ {
+    chosen {
+        zephyr,ppp-uart = &uart1;
+    };
+};

@@ -7,11 +7,11 @@
 
 #define MODEM_UART_NODE DT_NODELABEL(uart1)
 
+LOG_MODULE_REGISTER(MODEM, LOG_LEVEL_INF);
+
 static const struct device *modem_uart = DEVICE_DT_GET(MODEM_UART_NODE);
 
-LOG_MODULE_REGISTER(MODEM);
-
-// Modem init function
+// Init the UART communication with modem
 int modem_init(void)
 {
     // Private variable declaration
@@ -128,12 +128,12 @@ void modem_sim_state(void)
 	// Empty the UART
     modem_flush();
 
-	// Send the command to see if the sim is there
+    // Send the command to see if the sim is there
     modem_send_at("AT+CPIN?");
-    k_msleep(200);
+    k_msleep(500);
 
-    // Get the repsonse
-    len = modem_read_response(response, sizeof(response));
+// Get the repsonse
+len = modem_read_response(response, sizeof(response));
 
     // If a message is received
     if (len > 0)
@@ -252,9 +252,9 @@ int modem_get_registration(void)
 }
 
 // Wait until the modem is registered (home or roaming)
-// Returns 0 if registered, -1 otherwise
 int modem_wait_registered(int max_tries)
 {
+    // Private(s) variables declaration
     int status;
     int ret = -1;
     int tries = 0;
@@ -342,12 +342,45 @@ int modem_get_ip(char *ip, size_t size)
     return ret;
 }
 
+// Ask the modem to not require authentication for the profile
+void modem_set_no_auth(int cid)
+{
+    // Private(s) variables declaration
+    char command[32] = {0};
+    char response[128] = {0};
+    int len = 0;
+
+    // Build the command, example: AT+CGAUTH=1,0
+    snprintf(command, sizeof(command), "AT+CGAUTH=%d,0", cid);
+
+    // Empty the UART
+    modem_flush();
+
+    // Send the command
+    modem_send_at(command);
+    k_msleep(500);
+
+    // Get the response
+    len = modem_read_response(response, sizeof(response));
+
+    if (len > 0 && strstr(response, "OK") != NULL)
+    {
+        LOG_INF("Authentication disabled on cid %d", cid);
+    }
+    else
+    {
+        LOG_ERR("AT+CGAUTH failed: %s", response);
+    }
+}
+
+
 // Ask the modem to switch to data mode (PPP)
-void modem_start_ppp(void)
+int modem_start_ppp(void)
 {
     // Private(s) variables declaration
     char response[128] = {0};
     int len = 0;
+    int ret;
 
     // Empty the UART
     modem_flush();
@@ -365,49 +398,59 @@ void modem_start_ppp(void)
         {
             // The modem is now in data mode
             LOG_INF("PPP: modem in data mode (CONNECT)");
+            ret = 1;
         }
         else if (strstr(response, "NO CARRIER") != NULL ||
                  strstr(response, "ERROR") != NULL)
         {
             LOG_ERR("PPP refused: %s", response);
+            ret = 0;
         }
         else
         {
             LOG_WRN("Unexpected response: %s", response);
+            ret = 0;
         }
     }
     else
     {
         LOG_ERR("No message received");
+        ret = 0;
     }
+    return ret;
 }
 
 // task cauldron just to check if modem 4G function work
 void modem_task(void *p1, void *p2, void *p3)
 {
-    char ip[16] ;
 	ARG_UNUSED(p1);
-	ARG_UNUSED(p2);
-	ARG_UNUSED(p3);
+    ARG_UNUSED(p2);
+    ARG_UNUSED(p3);
+    char ip[16];
+
     modem_init();
     k_sleep(K_SECONDS(1));
+
     modem_sim_state();
     modem_set_apn(1, "iot.1nce.net");
+    modem_set_no_auth(1);
 
-    if (modem_wait_registered(40) == 0)
-    {
+    modem_send_at("AT+CFUN=0");   // radio off
+    k_msleep(2000);
+    modem_send_at("AT+CFUN=1");   // radio on, re-attach with the new settings
+
+    modem_get_ip(ip, sizeof(ip));
+
+    if (modem_wait_registered(3) == 0) {
         LOG_INF("Registered on the network");
+    } else {
+        LOG_ERR("Failed to register on the network");
+        return;
     }
 
-    if (modem_get_ip(ip, sizeof(ip)) == 0)
-    {
-        LOG_INF("My IP is %s", ip);
-    }
+    LOG_INF("Modem ready for PPP");
 
-    modem_start_ppp();
-
-    while (1)
-	{
+    while (1) {
         k_sleep(K_SECONDS(5));
     }
 }
