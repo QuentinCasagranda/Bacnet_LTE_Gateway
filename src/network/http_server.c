@@ -1,5 +1,7 @@
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <inttypes.h>
 
 #include <zephyr/kernel.h>
@@ -27,6 +29,30 @@ LOG_MODULE_REGISTER(http_server, LOG_LEVEL_DBG);
 char *json_buf = NULL;   
 size_t json_buf_size = 0;
 
+
+/* {"device_id":1234,"object_type":"analog-value","object_instance":3,"value":"21.5","priority":8}
+ * "value" is a string: it is converted according to the object's value type.
+ * "priority" is optional (default WRITE_PV_DEFAULT_PRIORITY). */
+struct write_pv_command {
+    int32_t device_id;
+    char *object_type;
+    int32_t object_instance;
+    char *value;
+    int32_t priority;
+};
+
+static const struct json_obj_descr write_pv_command_descr[] = {
+    JSON_OBJ_DESCR_PRIM(struct write_pv_command, device_id, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct write_pv_command, object_type, JSON_TOK_STRING),
+    JSON_OBJ_DESCR_PRIM(struct write_pv_command, object_instance, JSON_TOK_NUMBER),
+    JSON_OBJ_DESCR_PRIM(struct write_pv_command, value, JSON_TOK_STRING),
+    JSON_OBJ_DESCR_PRIM(struct write_pv_command, priority, JSON_TOK_NUMBER),
+};
+
+/* Index of "priority" in write_pv_command_descr: this field is optional */
+#define WRITE_PV_PRIORITY_FIELD 4
+#define WRITE_PV_REQUIRED_FIELDS (BIT_MASK(ARRAY_SIZE(write_pv_command_descr)) & \
+                                  ~BIT(WRITE_PV_PRIORITY_FIELD))
 
 struct read_objects_command {
     int32_t device_id;
@@ -600,7 +626,193 @@ static struct http_resource_detail_dynamic bacnet_get_object_property_resource_d
 	.user_data = NULL,
 };
 
-static int bacnet_read_objects_handler(struct http_client_ctx *client,
+/**
+ * @brief Value tag used when the object's Present_Value has not been read yet.
+ */
+static uint8_t default_value_tag(BACNET_OBJECT_TYPE type)
+{
+    switch (type) {
+    case OBJECT_ANALOG_INPUT:
+    case OBJECT_ANALOG_OUTPUT:
+    case OBJECT_ANALOG_VALUE:
+        return BACNET_APPLICATION_TAG_REAL;
+    case OBJECT_BINARY_INPUT:
+    case OBJECT_BINARY_OUTPUT:
+    case OBJECT_BINARY_VALUE:
+        return BACNET_APPLICATION_TAG_ENUMERATED;
+    case OBJECT_MULTI_STATE_INPUT:
+    case OBJECT_MULTI_STATE_OUTPUT:
+    case OBJECT_MULTI_STATE_VALUE:
+        return BACNET_APPLICATION_TAG_UNSIGNED_INT;
+    default:
+        return BACNET_APPLICATION_TAG_NULL;
+    }
+}
+
+/**
+ * @brief Convert the text value of the JSON request according to the tag.
+ *
+ * @retval true The value was converted and stored in req.
+ * @retval false The text is not a valid value for this tag.
+ */
+static bool parse_write_value(const char *text, uint8_t tag, struct write_pv_req *req)
+{
+    char *end;
+
+    switch (tag) {
+    case BACNET_APPLICATION_TAG_REAL:
+        req->value.real = strtof(text, &end);
+        return end != text && *end == '\0';
+
+    case BACNET_APPLICATION_TAG_ENUMERATED:
+        /* Binary objects: accept "active" / "inactive" */
+        if (strcmp(text, "active") == 0) {
+            req->value.uint = 1;
+            return true;
+        }
+        if (strcmp(text, "inactive") == 0) {
+            req->value.uint = 0;
+            return true;
+        }
+        __fallthrough;
+    case BACNET_APPLICATION_TAG_UNSIGNED_INT:
+        req->value.uint = strtoul(text, &end, 10);
+        return end != text && *end == '\0';
+
+    case BACNET_APPLICATION_TAG_BOOLEAN:
+        if (strcmp(text, "true") == 0 || strcmp(text, "1") == 0) {
+            req->value.boolean = true;
+            return true;
+        }
+        if (strcmp(text, "false") == 0 || strcmp(text, "0") == 0) {
+            req->value.boolean = false;
+            return true;
+        }
+        return false;
+
+    default:
+        return false;
+    }
+}
+
+/**
+ * @brief Build and queue a WriteProperty request from the JSON payload.
+ *
+ * @return HTTP status to send back.
+ */
+static enum http_status handle_write_pv(uint8_t *payload, size_t len)
+{
+    struct write_pv_command cmd = { 0 };
+    struct write_pv_req req = { 0 };
+    BAC_DEV *device = NULL;
+    BASIC_BAC_OBJ obj;
+    uint32_t type;
+
+    int ret = json_obj_parse((char *)payload, len, write_pv_command_descr,
+                             ARRAY_SIZE(write_pv_command_descr), &cmd);
+    if (ret < 0 || (ret & WRITE_PV_REQUIRED_FIELDS) != WRITE_PV_REQUIRED_FIELDS) {
+        LOG_WRN("Bad JSON, ret=%d", ret);
+        return HTTP_400_BAD_REQUEST;
+    }
+
+    if (!bactext_object_type_index(cmd.object_type, &type)) {
+        LOG_WRN("Unknown object type '%s'", cmd.object_type);
+        return HTTP_400_BAD_REQUEST;
+    }
+
+    req.device_id = (uint32_t)cmd.device_id;
+    req.obj_id.type = (BACNET_OBJECT_TYPE)type;
+    req.obj_id.instance = (uint32_t)cmd.object_instance;
+
+    if (ret & BIT(WRITE_PV_PRIORITY_FIELD)) {
+        if (cmd.priority < 1 || cmd.priority > 16) {
+            return HTTP_400_BAD_REQUEST;
+        }
+        req.priority = (uint8_t)cmd.priority;
+    } else {
+        req.priority = WRITE_PV_DEFAULT_PRIORITY;
+    }
+
+    if (get_device_from_device_id(req.device_id, &device) < 0 || device == NULL) {
+        return HTTP_404_NOT_FOUND;
+    }
+
+    if (!copy_object_of_dev(device, req.obj_id, &obj)) {
+        return HTTP_404_NOT_FOUND;
+    }
+
+    /* Value type: from the last read, or deduced from the object type */
+    req.tag = obj.value_tag;
+    if (req.tag == BACNET_APPLICATION_TAG_NULL) {
+        req.tag = default_value_tag(req.obj_id.type);
+    }
+
+    if (!parse_write_value(cmd.value, req.tag, &req)) {
+        LOG_WRN("Invalid value '%s' for tag %u", cmd.value, req.tag);
+        return HTTP_400_BAD_REQUEST;
+    }
+
+    ret = request_write_present_value(&req);
+    LOG_INF("Write request for device %u, %s %u -> %d", req.device_id,
+            cmd.object_type, req.obj_id.instance, ret);
+
+    switch (ret) {
+    case 0:
+        return HTTP_202_ACCEPTED;
+    case -ENODEV:
+        return HTTP_404_NOT_FOUND;
+    default:
+        return HTTP_503_SERVICE_UNAVAILABLE;
+    }
+}
+
+static int post_bacnet_write_object_property_handler(struct http_client_ctx *client,
+										enum http_transaction_status status,
+										const struct http_request_ctx *request_ctx,
+										struct http_response_ctx *response_ctx,
+										void *user_data)
+{
+    /* +1 for the '\0': json_obj_parse writes in the buffer and the
+     * char* fields of the command point into it */
+    static uint8_t payload[128 + 1];
+    static size_t cursor;
+
+    ARG_UNUSED(client);
+    ARG_UNUSED(user_data);
+
+    if (status == HTTP_SERVER_TRANSACTION_ABORTED ||
+        status == HTTP_SERVER_TRANSACTION_COMPLETE) {
+        cursor = 0;
+        return 0;
+    }
+
+    if (request_ctx->data_len + cursor > sizeof(payload) - 1) {
+        cursor = 0;
+        return -ENOMEM;
+    }
+
+    memcpy(payload + cursor, request_ctx->data, request_ctx->data_len);
+    cursor += request_ctx->data_len;
+
+    if (status == HTTP_SERVER_REQUEST_DATA_FINAL) {
+        payload[cursor] = '\0';
+        response_ctx->status = handle_write_pv(payload, cursor);
+        response_ctx->final_chunk = true;
+        cursor = 0;
+    }
+    return 0;
+}
+
+static struct http_resource_detail_dynamic bacnet_write_object_property_resource_detail = {
+	.common = {
+			.type = HTTP_RESOURCE_TYPE_DYNAMIC,
+			.bitmask_of_supported_http_methods = BIT(HTTP_POST),
+		},
+	.cb = post_bacnet_write_object_property_handler,
+	.user_data = NULL,
+};
+
+static int post_bacnet_read_objects_handler(struct http_client_ctx *client,
                                enum http_transaction_status status,
                                const struct http_request_ctx *request_ctx,
                                struct http_response_ctx *response_ctx,
@@ -642,12 +854,12 @@ static int bacnet_read_objects_handler(struct http_client_ctx *client,
     return 0;
 }
 
-static struct http_resource_detail_dynamic bacnet_read_objects_detail = {
+static struct http_resource_detail_dynamic post_bacnet_read_objects_resource_detail = {
     .common = {
         .type = HTTP_RESOURCE_TYPE_DYNAMIC,
         .bitmask_of_supported_http_methods = BIT(HTTP_POST),
     },
-    .cb = bacnet_read_objects_handler,
+    .cb = post_bacnet_read_objects_handler,
     .user_data = NULL,
 };
 
@@ -698,13 +910,15 @@ HTTP_RESOURCE_DEFINE(led_resource, http_service, "/led", &led_resource_detail);
 
 HTTP_RESOURCE_DEFINE(bacnet_resource, http_service, "/bacnet", &bacnet_resource_detail);
 
-HTTP_RESOURCE_DEFINE(bacnet_read_objects_resource, http_service, "/bacnet/read", &bacnet_read_objects_detail);
+HTTP_RESOURCE_DEFINE(post_bacnet_read_objects_resource, http_service, "/bacnet/read", &post_bacnet_read_objects_resource_detail);
 
 HTTP_RESOURCE_DEFINE(bacnet_get_objects_resource, http_service, "/bacnet/objects", &bacnet_get_objects_resource_detail);
 
 HTTP_RESOURCE_DEFINE(bacnet_get_object_property_resource, http_service, "/bacnet/object/property", &bacnet_get_object_property_resource_detail);
 
 HTTP_RESOURCE_DEFINE(bacnet_whois_resource, http_service, "/bacnet/whois", &bacnet_whois_detail);
+
+HTTP_RESOURCE_DEFINE(bacnet_write_object_property_resource, http_service, "/bacnet/object/write", &bacnet_write_object_property_resource_detail);
 
 
 

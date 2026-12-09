@@ -52,12 +52,115 @@ async function fetchProperty(deviceId, type, instance, chip) {
 	}
 }
 
-function objectChip(deviceId, type, instance) {
+function objectChip(deviceId, type, instance, group) {
 	const chip = el("button", { type: "button", className: "chip" }, String(instance));
 	const cached = propertyCache.get(`${deviceId}/${type}/${instance}`);
 	if (cached) showProperty(chip, instance, cached);
-	chip.addEventListener("click", () => fetchProperty(deviceId, type, instance, chip));
+	chip.addEventListener("click", async () => {
+		await fetchProperty(deviceId, type, instance, chip);
+		if (WRITABLE_TYPES.has(type)) openEditor(group, deviceId, type, instance, chip);
+	});
 	return chip;
+}
+
+/* ---------- Ecriture de la Present_Value ---------- */
+/* Les entrées (analog-input, ...) ne sont inscriptibles qu'en out-of-service : on les exclut */
+const WRITABLE_TYPES = new Set([
+	"analog-output", "analog-value",
+	"binary-output", "binary-value",
+	"multi-state-output", "multi-state-value",
+]);
+
+/* Champ de saisie adapté au type d'objet */
+function valueInput(type, current) {
+	if (type.startsWith("binary")) {
+		const select = el("select", { className: "value" },
+			el("option", { value: "inactive" }, "inactive (0)"),
+			el("option", { value: "active" }, "active (1)"));
+		select.value = Number(current) ? "active" : "inactive";
+		return select;
+	}
+	const input = el("input", { type: "number", className: "value", required: true });
+	if (type.startsWith("multi-state")) { input.min = 1; input.step = 1; }
+	else input.step = "any";
+	if (current !== undefined) input.value = current;
+	return input;
+}
+
+function closeEditor(group) {
+	group.querySelector(".editor")?.remove();
+}
+
+function openEditor(group, deviceId, type, instance, chip) {
+	closeEditor(group);
+	const prop = propertyCache.get(`${deviceId}/${type}/${instance}`);
+	const input = valueInput(type, prop?.value);
+	const priority = el("select", { className: "priority", title: "Priorité d'écriture" },
+		...Array.from({ length: 16 }, (_, i) => el("option", { value: i + 1 }, `P${i + 1}`)));
+	priority.value = "16";
+	const status = el("span", { className: "status" });
+	const submit = el("button", { type: "submit" }, "Écrire");
+	const cancel = el("button", { type: "button" }, "Annuler");
+
+	const form = el("form", { className: "editor" },
+		el("span", { className: "target" }, `${type} ${instance}${prop ? ` · ${prop.name}` : ""}`),
+		input, priority, submit, cancel, status);
+
+	cancel.addEventListener("click", () => closeEditor(group));
+	form.addEventListener("submit", async ev => {
+		ev.preventDefault();
+		submit.disabled = true;
+		status.className = "status";
+		status.textContent = "Envoi…";
+		try {
+			await api("/bacnet/object/write", {
+				method: "POST",
+				body: JSON.stringify({
+					device_id: deviceId, object_type: type, object_instance: instance,
+					value: String(input.value), priority: Number(priority.value),
+				}),
+			});
+			status.textContent = "Envoyé, vérification…";
+			await confirmWrite(deviceId, type, instance, chip, input.value, status);
+		} catch (e) {
+			console.error(e.message);
+			status.className = "status error";
+			status.textContent = errorText(e.message);
+		} finally {
+			submit.disabled = false;
+		}
+	});
+
+	group.append(form);
+	input.focus();
+}
+
+function errorText(message) {
+	if (message.endsWith("400")) return "Valeur ou paramètres invalides.";
+	if (message.endsWith("404")) return "Appareil ou objet introuvable.";
+	if (message.endsWith("503")) return "File d'écriture pleine, réessayez.";
+	return "Échec de l'écriture.";
+}
+
+/* La passerelle ne met son cache à jour qu'en relisant l'appareil :
+ * on relance une lecture puis on interroge la valeur jusqu'à la voir changer. */
+async function confirmWrite(deviceId, type, instance, chip, written, status) {
+	const expected = type.startsWith("binary") ? (written === "active" ? 1 : 0) : Number(written);
+	try { await api("/bacnet/read", { method: "POST", body: JSON.stringify({ device_id: deviceId }) }); }
+	catch (e) { console.error(e.message); }   // si une lecture est déjà en cours, elle suffit
+
+	for (let attempt = 0; attempt < 8; attempt++) {
+		await new Promise(r => setTimeout(r, 1000));
+		await fetchProperty(deviceId, type, instance, chip);
+		const prop = propertyCache.get(`${deviceId}/${type}/${instance}`);
+		if (prop && Math.abs(Number(prop.value) - expected) < 1e-3) {
+			status.className = "status ok";
+			status.textContent = "Valeur écrite ✓";
+			return;
+		}
+	}
+	status.className = "status error";
+	status.textContent = "Valeur inchangée : écriture refusée par l'appareil, ou priorité plus forte active.";
 }
 
 /* ---------- Objets d'un device ---------- */
@@ -72,11 +175,13 @@ function renderObjects(body, objects, deviceId) {
 	objects.forEach(o => (groups[o.object_type] ??= []).push(o.object_instance));
 
 	Object.keys(groups).sort().forEach(type => {
+		const group = el("div", { className: "group" });
 		const chips = el("div", { className: "chips" },
-			...groups[type].sort((a, b) => a - b).map(n => objectChip(deviceId, type, n)));
-		body.append(el("div", { className: "group" },
+			...groups[type].sort((a, b) => a - b).map(n => objectChip(deviceId, type, n, group)));
+		group.append(
 			el("div", { className: "type" }, type, el("small", {}, `(${groups[type].length})`)),
-			chips));
+			chips);
+		body.append(group);
 	});
 }
 
@@ -145,7 +250,8 @@ function renderDevices() {
 async function fetchBacnetDevices() {
 	try {
 		devicesCache = await (await api("/bacnet")).json();
-		renderDevices();
+		/* Pas de re-rendu pendant une saisie : il effacerait l'éditeur ouvert */
+		if (!document.querySelector(".editor")) renderDevices();
 	} catch (e) { console.error(e.message); }
 }
 

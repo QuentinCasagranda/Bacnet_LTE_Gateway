@@ -1168,3 +1168,18 @@ void bacnet_workqueue_init(void)
     k_work_init_delayable(&whois_work, whois_work_fn);
     k_work_schedule_for_queue(&bacnet_wq, &whois_work, K_NO_WAIT);
 }
+
+/**
+ * @brief Submit a work item to the BACnet work queue.
+ *
+ * Lets other modules (e.g. bacnet_client) run BACnet requests from the
+ * bacnet_wq thread, the only thread that uses the BACnet stack.
+ *
+ * @param work Work item to submit.
+ *
+ * @return Result of k_work_submit_to_queue().
+ */
+int bacnet_wq_submit(struct k_work *work)
+{
+    return k_work_submit_to_queue(&bacnet_wq, work);
+}

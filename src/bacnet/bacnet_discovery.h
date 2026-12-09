@@ -1,5 +1,6 @@
 #ifndef _BACNET_DISCOVERY_H_
 #define _BACNET_DISCOVERY_H_
+#include <zephyr/kernel.h>
 /* BACnet Stack defines*/
 #include "bacnet/bacdef.h"
 
@@ -9,7 +10,7 @@
 
 #define RP_NO_INVOKE 0
 
-#define BACNET_WQ_STACK_SIZE 5120
+#define BACNET_WQ_STACK_SIZE 10240
 #define BACNET_WQ_PRIORITY   5
 
 #define RP_WINDOW_MS 3000
@@ -78,4 +79,6 @@ uint32_t get_object_count(BAC_DEV *dev);
 int request_whois(void);
 
 void bacnet_workqueue_init(void);
+
+int bacnet_wq_submit(struct k_work *work);
 #endif

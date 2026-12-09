@@ -51,9 +51,14 @@ p {
   color: var(--muted); 
 }
 
-button, input { 
-  font: inherit; 
-  color: inherit; 
+button, input, select {
+  font: inherit;
+  color: inherit;
+}
+
+button:disabled {
+  opacity: .5;
+  cursor: default;
 }
 
 button { 
@@ -68,7 +73,7 @@ button:hover {
   border-color: var(--accent); 
 }
 
-button:focus-visible, summary:focus-visible, input:focus-visible {
+button:focus-visible, summary:focus-visible, input:focus-visible, select:focus-visible {
   outline: 2px solid var(--accent); 
   outline-offset: 2px; 
 }
@@ -196,7 +201,53 @@ input[type=search] {
   border-color: var(--accent);
 }
 
-@media (max-width: 520px) { 
+/* Editeur de Present_Value, sous le groupe de l'objet cliqué */
+.editor {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.editor .target {
+  font-weight: 500;
+  margin-right: 4px;
+}
+
+.editor input, .editor select {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.editor input.value {
+  width: 8rem;
+}
+
+.editor button {
+  padding: 6px 12px;
+}
+
+.editor .status {
+  padding: 0;
+  flex-basis: 100%;
+}
+
+.editor .status.ok {
+  color: var(--ok);
+}
+
+.editor .status.error {
+  color: var(--not-ok);
+}
+
+@media (max-width: 520px) {
   .group { 
     grid-template-columns: 1fr; 
   } 
