@@ -1,6 +1,6 @@
 name: tor_output
 build:
   cmake: .
-  kconfig: kconfig
+  kconfig: Kconfig
   settings:
     dts_root: .

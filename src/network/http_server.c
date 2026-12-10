@@ -15,7 +15,7 @@
 #include <zephyr/sys/util_macro.h>
 #include <zephyr/net/net_config.h>
 
-#include "bacnet\bactext.h"
+#include "bacnet/bactext.h"
 
 #include "network/http_server.h"
 #include "bacnet/bacnet_discovery.h"
