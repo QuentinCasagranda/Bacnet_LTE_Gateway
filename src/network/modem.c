@@ -433,11 +433,6 @@ void modem_task(void *p1, void *p2, void *p3)
 
     modem_sim_state();
     modem_set_apn(1, "iot.1nce.net");
-    modem_set_no_auth(1);
-
-    modem_send_at("AT+CFUN=0");   // radio off
-    k_msleep(2000);
-    modem_send_at("AT+CFUN=1");   // radio on, re-attach with the new settings
 
     modem_get_ip(ip, sizeof(ip));
 
