@@ -3,17 +3,14 @@
 
 #include "zephyr/net/wifi.h"
 
-extern bool wifi_connected;
-
 /**
- * @brief Establish a Wi-Fi connection to an existing access point.
+ * @brief Init the wifi interface
  *
  * Configures the ESP32 Wi-Fi interface in Station (STA) mode
- * and requests a connection using the configured network credentials.
  *
  * @return 0 on success, negative error code otherwise.
  */
-int wifi_connection(void);
+int wifi_init(void);
 
 /**
  * @brief Disconnect the ESP32 from the current Wi-Fi network.
@@ -57,6 +54,31 @@ int wifi_hotspot_disable(void);
  * @return 0 on success, negative error code otherwise.
  */
 int wifi_set_power_mode(bool i_power_mode);
+
+/**
+ * @brief Start a Wi-Fi connection to the configured network.
+ *
+ * Sends a connection request using the SSID and password
+ * configured during Wi-Fi initialization.
+ *
+ * @return 0 if the connection request is successfully sent,
+ *         negative error code otherwise.
+ */
+int wifi_connect(void);
+
+/**
+ * @brief Check the current Wi-Fi connection status.
+ *
+ * @return true if Wi-Fi is connected, false otherwise.
+ */
+bool wifi_connection_status(void);
+
+/**
+ * @brief Print the current Wi-Fi IPv4 address.
+ *
+ * @return 0 on success, negative error code otherwise.
+ */
+int wifi_print_ip(void);
 
 void wifi_task(void *p1, void *p2, void *p3);
 #endif

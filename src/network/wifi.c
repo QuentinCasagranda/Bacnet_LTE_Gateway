@@ -5,6 +5,9 @@
 #include "zephyr/net/wifi.h"
 #include "zephyr/sys/util_macro.h"
 
+#define WIFI_CONNECT_TIMEOUT 20
+#define WIFI_MAX_RETRY_DELAY 60
+
 LOG_MODULE_REGISTER(WIFI);
 
 #define MACSTR "%02X:%02X:%02X:%02X:%02X:%02X"
@@ -21,6 +24,7 @@ static struct wifi_connect_req_params sta_config;
 
 static struct net_mgmt_event_callback cb;
 
+K_SEM_DEFINE(wifi_res_sem, 0, 1);
 bool wifi_connected = false;
 
 /* Check necessary definitions */
@@ -33,100 +37,109 @@ static void wifi_event_handler(struct net_mgmt_event_callback *cb, uint64_t mgmt
 			       struct net_if *iface)
 {
     // Different wifi event
-	switch (mgmt_event) {
-	case NET_EVENT_WIFI_CONNECT_RESULT:
-       // Get the status result of the wifi connection
-       const struct wifi_status *status_res = (const struct wifi_status *) cb -> info ;
+    switch (mgmt_event)
+    {
+        case NET_EVENT_WIFI_CONNECT_RESULT:
+            // Get the status result of the wifi connection
+            const struct wifi_status *status_res = (const struct wifi_status *) cb -> info ;
 
-       // Check the status of the wifi connection
-       if (status_res->conn_status == WIFI_STATUS_CONN_SUCCESS) {
-           // Connected
-           LOG_INF("Connected to %s", CONFIG_WIFI_SAMPLE_SSID);
-           wifi_connected = true;
-       }
-       else {
-           // Connection failed
-           LOG_ERR("FAILED for the following reason : %s",wifi_conn_status_txt(status_res->conn_status));
-       }
+            // Check the status of the wifi connection
+            if (status_res->conn_status == WIFI_STATUS_CONN_SUCCESS)
+            {
+                // Connected
+                LOG_INF("Connected to %s", CONFIG_WIFI_SAMPLE_SSID);
+                wifi_connected = true;
+            }
+            else
+            {
+                // Connection failed
+                LOG_ERR("FAILED for the following reason : %s",wifi_conn_status_txt(status_res->conn_status));
+                wifi_connected = false;
+            }
 
-	break;
+            // Give semaphore
+            k_sem_give(&wifi_res_sem);
 
-	case NET_EVENT_WIFI_DISCONNECT_RESULT:
-		LOG_INF("Disconnected from %s", CONFIG_WIFI_SAMPLE_SSID);
-		break;
+            break;
 
-    case NET_EVENT_WIFI_SCAN_RESULT:
-       const struct wifi_scan_result *scan_res = (const struct wifi_scan_result *) cb -> info ;
+        case NET_EVENT_WIFI_DISCONNECT_RESULT:
+            LOG_INF("Disconnected from %s", CONFIG_WIFI_SAMPLE_SSID);
+            wifi_connected = false;
 
-		LOG_INF("ssid : %s | rssi : %i | band : %i | security : %s", scan_res->ssid, scan_res->rssi, scan_res->band, wifi_security_txt(scan_res->security));
+            // Give semaphore
+            k_sem_give(&wifi_res_sem);
+            break;
 
-		break;
+        case NET_EVENT_WIFI_SCAN_RESULT:
+            const struct wifi_scan_result *scan_res = (const struct wifi_scan_result *) cb -> info ;
 
-	default:
-		break;
+            LOG_INF("ssid : %s | rssi : %i | band : %i | security : %s", scan_res->ssid, scan_res->rssi, scan_res->band, wifi_security_txt(scan_res->security));
+
+            break;
+
+        default:
+            break;
 	}
 }
 
-static int connect_to_wifi(void)
+// Connect to wifi
+int wifi_connect(void)
 {
-	if (!sta_iface) {
-		LOG_INF("STA: interface no initialized");
-		return -EIO;
-	}
+    if (!sta_iface)
+    {
+        LOG_ERR("STA interface not initialized");
+        return -EIO;
+    }
 
-	sta_config.ssid = (const uint8_t *)CONFIG_WIFI_SAMPLE_SSID;
-	sta_config.ssid_length = sizeof(CONFIG_WIFI_SAMPLE_SSID) - 1;
-	sta_config.psk = (const uint8_t *)CONFIG_WIFI_SAMPLE_PSK;
-	sta_config.psk_length = sizeof(CONFIG_WIFI_SAMPLE_PSK) - 1;
-	sta_config.security = WIFI_SECURITY_TYPE_PSK;
-	sta_config.channel = WIFI_CHANNEL_ANY;
-	sta_config.band = WIFI_FREQ_BAND_2_4_GHZ;
+    LOG_INF("Connecting to SSID: %s", CONFIG_WIFI_SAMPLE_SSID);
 
-	LOG_INF("Connecting to SSID: %s\n", sta_config.ssid);
-
-	int ret = net_mgmt(NET_REQUEST_WIFI_CONNECT, sta_iface, &sta_config,
-			   sizeof(struct wifi_connect_req_params));
-	if (ret) {
-		LOG_ERR("Unable to Connect to (%s)", CONFIG_WIFI_SAMPLE_SSID);
-	}
-
-	return ret;
+    return net_mgmt(NET_REQUEST_WIFI_CONNECT,
+                    sta_iface,
+                    &sta_config,
+                    sizeof(sta_config));
 }
 
 // Wifi initialization function
-int wifi_connection(void)
+int wifi_init(void)
 {
-	wifi_connected = false;
-	k_sleep(K_SECONDS(5));
+    wifi_connected = false;
 
-    // Init the event callback and assiociate it with wifi_event_handler
-	net_mgmt_init_event_callback(&cb, wifi_event_handler, NET_EVENT_WIFI_MASK);
+    // Initialize callback
+    net_mgmt_init_event_callback(&cb,
+                                 wifi_event_handler,
+                                 NET_EVENT_WIFI_MASK);
 
-    // Add event callback
-	net_mgmt_add_event_callback(&cb);
+    net_mgmt_add_event_callback(&cb);
 
-	// Get STA interface in AP-STA mode
-	sta_iface = net_if_get_wifi_sta();
+    // Get STA interface
+    sta_iface = net_if_get_wifi_sta();
 
-    // Scan the area
-    int ret = net_mgmt(NET_REQUEST_WIFI_SCAN, sta_iface, NULL, 0);
-
-    // Ensure the scan is successfully done
-    if (ret) {
-
-        // Scan failed
-        LOG_ERR("Erreur scan : %d\n", ret);
+    if (!sta_iface)
+    {
+        LOG_ERR("STA interface not initialized");
+        return -EIO;
     }
 
-    k_msleep(5000);
+    // Configure WiFi
+    sta_config.ssid = (const uint8_t *)CONFIG_WIFI_SAMPLE_SSID;
+    sta_config.ssid_length = sizeof(CONFIG_WIFI_SAMPLE_SSID) - 1;
 
-    while (!wifi_connected)
-	{
-        connect_to_wifi();
-        k_sleep(K_SECONDS(5));
-    }
+    sta_config.psk = (const uint8_t *)CONFIG_WIFI_SAMPLE_PSK;
+    sta_config.psk_length = sizeof(CONFIG_WIFI_SAMPLE_PSK) - 1;
 
-	return 0;
+    sta_config.security = WIFI_SECURITY_TYPE_PSK;
+    sta_config.channel = WIFI_CHANNEL_ANY;
+    sta_config.band = WIFI_FREQ_BAND_2_4_GHZ;
+
+    LOG_INF("WiFi initialized");
+
+    return 0;
+}
+
+// Is wifi connected ?
+bool wifi_connection_status(void)
+{
+    return wifi_connected;
 }
 
 // Wifi disconnection function
@@ -141,7 +154,6 @@ int wifi_disconnection(void)
         LOG_ERR("WiFi disconnection failed: %d", ret);
         return ret;
     }
-
 
 	wifi_connected = false;
     LOG_INF("WiFi disconnected");
@@ -247,22 +259,109 @@ int wifi_set_power_mode(bool i_power_mode)
     return 0;
 }
 
-// task cauldron just to check if wifi function work
+// Print ip adress
+int wifi_print_ip(void)
+{
+    if (!sta_iface)
+    {
+        LOG_ERR("Wi-Fi interface not initialized");
+        return -EIO;
+    }
+
+    struct net_if_ipv4 *ipv4 = sta_iface->config.ip.ipv4;
+
+    if (!ipv4 || !ipv4->unicast[0].ipv4.address.in_addr.s_addr)
+    {
+        LOG_WRN("No IPv4 address assigned");
+        return -ENOENT;
+    }
+
+    char ip_addr[NET_IPV4_ADDR_LEN];
+
+    net_addr_ntop(AF_INET,
+                  &ipv4->unicast[0].ipv4.address.in_addr,
+                  ip_addr,
+                  sizeof(ip_addr));
+
+    LOG_INF("Wi-Fi IP address: %s", ip_addr);
+
+    return 0;
+}
+
+// task wifi just to check if wifi function work
 void wifi_task(void *p1, void *p2, void *p3)
 {
-	ARGS_UNUSED(p1);
-	ARGS_UNUSED(p2);
-	ARGS_UNUSED(p3);
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	int retry_count = 0;
+    int ret = 0;
+    int retry_delay = 0;
 
-    wifi_connection();
-    wifi_hotspot_enable();
+    // Initialize WiFi
+    ret = wifi_init();
 
-    k_sleep(K_SECONDS(30));
-    wifi_set_power_mode(0);
-    wifi_disconnection();
+    if (ret)
+    {
+        LOG_ERR("WiFi initialization failed");
+    }
 
-    while (1) {
-        // Gestion du Wi-Fi
-        k_sleep(K_SECONDS(1));
+ while (1)
+    {
+        // Clear previous semaphore signal
+        k_sem_reset(&wifi_res_sem);
+
+        // Start connection
+        ret = wifi_connect();
+
+        if (ret == 0)
+        {
+            // Wait for connection result
+            ret = k_sem_take(&wifi_res_sem, K_SECONDS(WIFI_CONNECT_TIMEOUT));
+
+            if (ret == 0 && wifi_connected)
+            {
+                LOG_INF("WiFi connected!");
+
+                // Reset retry counter
+                retry_count = 0;
+
+                // Wait for disconnection
+                k_sem_take(&wifi_res_sem, K_FOREVER);
+
+                LOG_WRN("WiFi connection lost");
+
+                retry_delay = 1;
+                k_sleep(K_SECONDS(retry_delay));
+            }
+        }
+        else
+        {
+            LOG_ERR("Connection request failed: %d", ret);
+        }
+
+        // If still connected, start a new cycle only after disconnection
+        if (wifi_connected)
+        {
+            continue;
+        }
+
+        // Calculate retry delay
+        retry_delay = 1 << retry_count;
+
+        if (retry_delay > WIFI_MAX_RETRY_DELAY)
+        {
+            retry_delay = WIFI_MAX_RETRY_DELAY;
+        }
+
+        // Increase retry counter
+        if (retry_count < 6)
+        {
+            retry_count++;
+        }
+
+        LOG_INF("Next attempt in %d seconds", retry_delay);
+
+        k_sleep(K_SECONDS(retry_delay));
     }
 }
