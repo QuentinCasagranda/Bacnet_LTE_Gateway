@@ -4,13 +4,15 @@
 /* BACnet Stack defines*/
 #include "bacnet/bacdef.h"
 
-#define MAX_OBJECTS 64
-#define MAX_DEVICES 10
-#define OBJ_NAME_LEN 32
+#define MAX_OBJECTS     64
+#define MAX_SCHEDULES   10
+#define MAX_TV_PER_DAY  8
+#define MAX_DEVICES     10
+#define OBJ_NAME_LEN    32
 
 #define RP_NO_INVOKE 0
 
-#define BACNET_WQ_STACK_SIZE 10240
+#define BACNET_WQ_STACK_SIZE 7168
 #define BACNET_WQ_PRIORITY   5
 
 #define RP_WINDOW_MS 3000
@@ -26,9 +28,28 @@ BUILD_ASSERT(WHOIS_PERIOD_MS > WHOIS_WINDOW_MS,
 
 enum read_state { READ_IDLE, READ_PENDING, READ_DONE, READ_ERROR };
 
-typedef struct bacnet_object {
-    BACNET_OBJECT_ID info;        
+typedef struct {
+    uint8_t hour, minute;
+    uint8_t tag;
+    union { 
+        float real; 
+        uint32_t uint; 
+        bool boolean; 
+        int32_t signed_int;
+    } value;
+} SCHED_TV;                    
+
+typedef struct {
     uint32_t instance;
+    char name[OBJ_NAME_LEN];
+    uint8_t tv_count[7];
+    SCHED_TV tv[7][MAX_TV_PER_DAY];
+    bool truncated;
+} BAC_SCHEDULE;  // ~750 octets
+
+
+typedef struct bacnet_object {
+    BACNET_OBJECT_ID info;
     char name[OBJ_NAME_LEN];      
     union {
         float real;               /* analog objects */
@@ -38,8 +59,6 @@ typedef struct bacnet_object {
                                    * BACNET_APPLICATION_TAG_NULL = no value yet */
 } BASIC_BAC_OBJ;
 
-
-
 typedef struct bacnet_device
 {
     uint32_t device_id;
@@ -48,6 +67,7 @@ typedef struct bacnet_device
     uint8_t miss_count;   /* cycles consécutifs sans I-Am */
     BACNET_ADDRESS bac_addr;
     uint32_t object_count;
+    uint32_t schedule_count;
     int64_t last_seen;
     bool online;
     bool used;
@@ -75,6 +95,8 @@ bool device_copy_from_index(uint8_t index, BAC_DEV *out);
 uint8_t get_devices_count(void);
 
 uint32_t get_object_count(BAC_DEV *dev);
+
+uint32_t get_schedule_count(BAC_DEV *dev);
 
 int request_whois(void);
 

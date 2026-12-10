@@ -22,6 +22,7 @@ LOG_MODULE_REGISTER(bacnet_discovery);
 // ========== DEVICE AND OBJECT STORAGE ========== 
 static BAC_DEV devices[MAX_DEVICES] EXT_RAM_BSS;
 static BASIC_BAC_OBJ devices_objects[MAX_DEVICES][MAX_OBJECTS] EXT_RAM_BSS;
+static BAC_SCHEDULE devices_schedules[MAX_DEVICES][MAX_SCHEDULES] EXT_RAM_BSS;
 static K_MUTEX_DEFINE(devices_lock);
 static K_MUTEX_DEFINE(devices_objects_lock);
 
@@ -46,6 +47,8 @@ static K_MUTEX_DEFINE(rp_lock);
 
 static volatile int rp_result;        /* 0 = ok, <0 = erreur */
 static volatile uint32_t rp_count;    /* résultat de l'index 0 */
+static volatile uint32_t s_count;    
+static volatile uint32_t o_count;    
 static volatile uint8_t rp_invoke;    /* invoke ID attendu */
 static BAC_DEV *volatile rp_dev;
 
@@ -53,7 +56,7 @@ static BAC_DEV *volatile rp_dev;
  * safe to share, and it keeps the work queue stack small. */
 static uint8_t rpm_pdu[MAX_PDU];
 
-
+static int get_schedule_of_dev_by_index(BAC_DEV *dev, uint32_t index, BAC_SCHEDULE **schedule);
 static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, uint16_t max_apdu);
 static int get_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ **object);
 static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BACNET_APPLICATION_DATA_VALUE *value);
@@ -75,6 +78,7 @@ static void rp_complete(uint8_t invoke_id, int result)
     k_mutex_lock(&rp_lock, K_FOREVER);
     match = (rp_invoke != RP_NO_INVOKE) && (invoke_id == rp_invoke);
     if (match) {
+        LOG_INF("result: %i", result);
         rp_result = result;
         rp_invoke = RP_NO_INVOKE;   /* a late duplicate is now ignored */
     }
@@ -99,17 +103,13 @@ static void rpm_ack_handle_data(BACNET_READ_ACCESS_DATA *rpm_data)
 {
     BACNET_PROPERTY_REFERENCE *listOfProperties = NULL;
     BACNET_APPLICATION_DATA_VALUE *value = NULL;
-    uint32_t object_instance = 0;
-    uint32_t object_type = 0;
     uint32_t property_id = 0;
-    // bool array_value = false;
+    bool array_value = false;
     if (rpm_data) {
-        object_instance = rpm_data->object_instance;
-        object_type = rpm_data->object_type;
         listOfProperties = rpm_data->listOfProperties;
         const BACNET_OBJECT_ID obj_id ={
-            .type = object_type,
-            .instance = object_instance
+            .type = rpm_data->object_type,
+            .instance = rpm_data->object_instance,
         };
         
         while (listOfProperties) {
@@ -119,61 +119,49 @@ static void rpm_ack_handle_data(BACNET_READ_ACCESS_DATA *rpm_data)
 
             if (value)
             {
-                int rc = 0;
-                switch (property_id)
-                {
-                case PROP_PRESENT_VALUE:
-                    rc = update_device_object_properties(rp_dev, obj_id, value);
-                    if (rc < 0){
-                        LOG_ERR("Cannot update device: %i", rc);
-                    }
-                    break;
-
-                case PROP_OBJECT_NAME:
-                    rc = update_device_object_properties(rp_dev, obj_id, value);
-                    if (rc < 0){
-                        LOG_ERR("Cannot update device: %i", rc);
-                    }
-                    LOG_INF("%s", value->type.Character_String.value);
-                    break;
-
-                default:
-                    LOG_INF("%s", bactext_property_name(property_id));
-                    break;
+                if (value->next) {
+                    array_value = true;
+                } else {
+                    array_value = false;
                 }
-                
+                int rc = 0;
+                while (value) {
+                    switch (property_id)
+                    {
+                    case PROP_PRESENT_VALUE:
+                        rc = update_device_object_properties(rp_dev, obj_id, value);
+                        if (rc < 0){
+                            LOG_ERR("Cannot update device: %i", rc);
+                        }
+                        break;
+
+                    case PROP_OBJECT_NAME:
+                        if (obj_id.type == OBJECT_SCHEDULE )
+                        {
+                            /* code */
+                        }else
+                        {
+                            rc = update_device_object_properties(rp_dev, obj_id, value);
+                        }
+                        if (rc < 0){
+                            LOG_ERR("Cannot update device: %i", rc);
+                        }
+                        break;
+                    
+                    case PROP_WEEKLY_SCHEDULE: 
+                        break;
+                    default:
+                        LOG_INF("%s", bactext_property_name(property_id));
+                        break;
+                    }
+                    value = value->next;
+                }
             }
-            // if (value) {
-            //     if (value->next) {
-            //         array_value = true;
-            //     } else {
-            //         array_value = false;
-            //     }
-            //     while (value) {
-            //
-            //         object_value.object_property =
-            //             listOfProperties->propertyIdentifier;
-            //         object_value.array_index =
-            //             listOfProperties->propertyArrayIndex;
-            //         object_value.value = value;
-            //         bacapp_print_value(stdout, &object_value);
-            //
-            //         if (value->next) {
-            //             PRINTF(",\r\n        ");
-            //         } else {
-            //             if (array_value) {
-            //                 PRINTF("}\r\n");
-            //             } else {
-            //                 PRINTF("\r\n");
-            //             }
-            //         }
-            //         value = value->next;
-            //     }
             else {
                 /* AccessError */
                 LOG_INF("Property_id %u",property_id);
-                LOG_INF("Object type %s", bactext_object_type_name(object_type));
-                LOG_INF("Object instance %u", object_instance);
+                LOG_INF("Object type %s", bactext_object_type_name(obj_id.type));
+                LOG_INF("Object instance %u", obj_id.instance);
                 LOG_ERR("BACnet Error: %s: %s\r\n",
                     bactext_error_class_name(
                         (int)listOfProperties->error.error_class),
@@ -238,6 +226,7 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
     BACNET_READ_PROPERTY_DATA data;
     BACNET_APPLICATION_DATA_VALUE value;
     BASIC_BAC_OBJ *obj = NULL;
+    BAC_SCHEDULE *schedule = NULL;
 
     int len = rp_ack_decode_service_request(service_request, service_len, &data);
     k_mutex_lock(&rp_lock, K_FOREVER);
@@ -252,23 +241,48 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
                     rp_dev != NULL) {
                     /* index 0 : nombre d'objets */
                     rp_count = value.type.Unsigned_Int;
-                    rp_dev->object_count = (uint32_t)value.type.Unsigned_Int;
                     result = 0;
                 } else if (data.array_index >= 1 && value.tag == BACNET_APPLICATION_TAG_OBJECT_ID &&
-                           rp_dev != NULL && data.array_index <= MAX_OBJECTS) {
+                           rp_dev != NULL) {
 
-                    int rc = get_object_of_dev_by_index(rp_dev,data.array_index - 1, &obj);
-                    if (rc < 0){
-                        LOG_ERR("Cannot write object info : %i", rc);
-                        result = rc; 
-                    }else
+                    if(value.type.Object_Id.type == OBJECT_SCHEDULE)
                     {
-                        k_mutex_lock(&devices_objects_lock, K_FOREVER);
-                        obj->info.type = value.type.Object_Id.type;
-                        obj->info.instance = value.type.Object_Id.instance;
-                        k_mutex_unlock(&devices_objects_lock);
-                        result = 0;
+                        if(s_count + 1 <= MAX_SCHEDULES)
+                        {
+                            s_count ++;
+                            LOG_INF("s_count: %u", s_count);
+                            int rc = get_schedule_of_dev_by_index(rp_dev, s_count - 1, &schedule);
+                            if (rc < 0){
+                                LOG_ERR("Cannot write object info : %i", rc);
+                                result = rc; 
+                            }else
+                            {
+                                k_mutex_lock(&devices_objects_lock, K_FOREVER);
+                                schedule->instance = value.type.Object_Id.instance;
+                                k_mutex_unlock(&devices_objects_lock);
+                                result = 0;
+                            }
+                        }
+
+                    }else{
+                        if (o_count + 1 <= MAX_OBJECTS)
+                        {
+                            o_count++;
+                            int rc = get_object_of_dev_by_index(rp_dev, o_count - 1, &obj);
+                            if (rc < 0){
+                                LOG_ERR("Cannot write object info : %i", rc);
+                                result = rc; 
+                            }else{
+                                k_mutex_lock(&devices_objects_lock, K_FOREVER);
+                                obj->info.type = value.type.Object_Id.type;
+                                obj->info.instance = value.type.Object_Id.instance;
+                                k_mutex_unlock(&devices_objects_lock);
+                                result = 0;
+                            }
+                        }
+                        
                     }
+                    
                 }
             }
         }
@@ -401,41 +415,6 @@ static void rp_reject_handler(BACNET_ADDRESS *src, uint8_t invoke_id, uint8_t re
 // ================================= DISCOVERY FUNCTIONS =================================
 
 /**
- * @brief Look up an online device in the device table.
- *
- * @param device_id BACnet device instance to look for.
- * @param dev Pointer to the matching table entry.
- *
- * @retval 0 The device was found and is online.
- * @retval -EHOSTUNREACH The device is known but offline.
- * @retval -ENODEV The device is not in the table.
- *
- * @note The returned pointer refers to the table itself (not a copy) and is
- *       no longer protected by the mutex once this function returns.
- */
-int get_device_from_device_id(uint32_t device_id, BAC_DEV **dev)
-{
-    int ret = -ENODEV;
-
-    k_mutex_lock(&devices_lock, K_FOREVER);
-    for (size_t i = 0; i < MAX_DEVICES; i++) {
-        if (!devices[i].used || devices[i].device_id != device_id) {
-            continue;
-        }
-        if (devices[i].online) {
-            *dev = &devices[i];
-            ret = 0;
-        } else {
-            ret = -EHOSTUNREACH;
-        }
-        break;
-    }
-    k_mutex_unlock(&devices_lock);
-
-    return ret;
-}
-
-/**
  * @brief Read one element of Object_List from a remote device (blocking).
  *
  * Send a ReadProperty request and wait for the answer (ACK, error, abort or
@@ -487,6 +466,86 @@ static int read_prop_sync(BAC_DEV *dev, uint32_t index)
 }
 
 /**
+ * @brief Read Object_Name and Present_Value of one remote object (blocking).
+ *
+ * Build a RPM request with two properties, send it, and wait for the
+ * answer (ACK, error, abort or reject) for at most RP_WINDOW_MS.
+ *
+ * @param dev Device to read from.
+ * @param type Object type to read.
+ * @param instance Object instance to read.
+ *
+ * The values are stored in the device table by the RPM-ACK handler.
+ *
+ * @retval 0 The answer was received and decoded.
+ * @retval -ENOMEM No invoke ID available or request too big.
+ * @retval -ETIMEDOUT No answer within RP_WINDOW_MS.
+ * @retval -EBADMSG The answer could not be decoded.
+ * @retval -EREMOTE The device answered with a BACnet Error.
+ * @retval -ECONNABORTED The device answered with an Abort.
+ * @retval -EPROTO The device answered with a Reject.
+ */
+static int read_rpm_sync(BAC_DEV *dev, BACNET_OBJECT_TYPE type, uint32_t instance)
+{
+    uint8_t id;
+    BACNET_PROPERTY_REFERENCE prop_value = {
+            .next = NULL,
+        };
+    BACNET_PROPERTY_REFERENCE prop_name = {
+        .propertyIdentifier = PROP_OBJECT_NAME,
+        .propertyArrayIndex = BACNET_ARRAY_ALL,
+        .next = &prop_value,
+    };
+    BACNET_READ_ACCESS_DATA request = {
+        .object_type = type,
+        .object_instance = instance,
+        .listOfProperties = &prop_name,
+        .next = NULL,
+    };
+    // revoir ça on peut pas déclarer des var dans un switch
+    switch (type)
+    {
+    case OBJECT_SCHEDULE:
+        prop_value.propertyIdentifier = PROP_WEEKLY_SCHEDULE;
+        prop_value.propertyArrayIndex = BACNET_ARRAY_ALL;
+        break;
+    
+    default:
+        prop_value.propertyIdentifier = PROP_PRESENT_VALUE;
+        prop_value.propertyArrayIndex = BACNET_ARRAY_ALL;
+        break;
+    }
+    
+
+    k_sem_reset(&rp_done);
+
+    /* Send and store the invoke ID in one critical section, so a fast
+     * response cannot be handled before rp_invoke is set. */
+    k_mutex_lock(&rp_lock, K_FOREVER);
+    rp_result = -ETIMEDOUT;
+    k_mutex_lock(&devices_lock, K_FOREVER);
+    id = Send_Read_Property_Multiple_Request_Address(
+        &dev->bac_addr, dev->max_apdu, rpm_pdu, sizeof(rpm_pdu), &request);
+    k_mutex_unlock(&devices_lock);
+    rp_invoke = id;                 /* id == 0 means "send failed" */
+    k_mutex_unlock(&rp_lock);
+
+    if (id == 0) {
+        return -ENOMEM;
+    }
+
+    if (k_sem_take(&rp_done, K_MSEC(RP_WINDOW_MS)) != 0) {
+        k_mutex_lock(&rp_lock, K_FOREVER);
+        rp_invoke = RP_NO_INVOKE;   /* ignore any late response */
+        k_mutex_unlock(&rp_lock);
+        tsm_free_invoke_id(id);
+        return -ETIMEDOUT;
+    }
+
+    return rp_result;
+}
+
+/**
  * @brief Read the whole Object_List of a remote device.
  *
  * Read the object count (index 0), then each object identifier one by one.
@@ -502,7 +561,11 @@ static int update_objects_of_device(BAC_DEV *dev)
     int ret = read_prop_sync(dev, 0);            /* nombre d'objets */
     if (ret < 0) return ret;
 
+    k_mutex_lock(&rp_lock, K_FOREVER);
+    s_count = 0;
+    o_count = 0;
     uint32_t n = rp_count;
+    k_mutex_unlock(&rp_lock);
     for (uint32_t i = 1; i <= n; i++) {
         ret = read_prop_sync(dev, i);
         if (ret < 0) {
@@ -513,6 +576,12 @@ static int update_objects_of_device(BAC_DEV *dev)
             break;                               /* ne bloque pas les autres */
         }
     }
+    k_mutex_lock(&rp_lock, K_FOREVER);
+    k_mutex_lock(&devices_lock, K_FOREVER);
+    dev->object_count = o_count;
+    dev->schedule_count = s_count; 
+    k_mutex_unlock(&devices_lock);
+    k_mutex_unlock(&rp_lock);
     return ret;
 }
 
@@ -598,9 +667,9 @@ static bool get_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_O
 {
     BASIC_BAC_OBJ *objs = NULL;
     get_objects_table_from_dev(dev, &objs);
-
+    uint32_t count = get_object_count(dev);
     k_mutex_lock(&devices_objects_lock, K_FOREVER);
-    for (uint32_t i = 0; i < dev->object_count && i < MAX_OBJECTS; i++) {
+    for (uint32_t i = 0; i < count && i < MAX_OBJECTS; i++) {
         if (objs[i].info.type == obj_id.type && objs[i].info.instance == obj_id.instance) {
             *object = &objs[i];
             k_mutex_unlock(&devices_objects_lock);
@@ -609,66 +678,6 @@ static bool get_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_O
     }
     k_mutex_unlock(&devices_objects_lock);
     return false;
-}
-
-/**
- * @brief Copy an object of a device, searching by its type and instance.
- *
- * Search the first object_count entries of the device's object table.
- *
- * @param dev Device to search in.
- * @param obj_id Type and instance of the object to find.
- * @param object Copy of the object entry.
- *
- * @retval true The object was copied.
- * @retval false The device has no such object.
- */
-bool copy_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_OBJ *object)
-{
-    BASIC_BAC_OBJ *objs = NULL;
-    get_objects_table_from_dev(dev, &objs);
-
-    k_mutex_lock(&devices_objects_lock, K_FOREVER);
-    for (uint32_t i = 0; i < dev->object_count && i < MAX_OBJECTS; i++) {
-        if (objs[i].info.type == obj_id.type && objs[i].info.instance == obj_id.instance) {
-            *object = objs[i];
-            k_mutex_unlock(&devices_objects_lock);
-            return true;
-        }
-    }
-    k_mutex_unlock(&devices_objects_lock);
-    return false;
-}
-
-
-/**
- * @brief Copy an object of a device, searching by position.
- *
- * @param dev Device to read from.
- * @param index Position of the object in the device's object table
- *              (0 = first object).
- * @param object Copy of the object entry.
- *
- * @retval 0 The object was copied.
- * @retval -EINVAL @p index is not lower than the object count.
- */
-int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *object)
-{
-    BASIC_BAC_OBJ *objs = NULL;
-    k_mutex_lock(&devices_lock, K_FOREVER);
-    uint32_t object_count = dev->object_count;
-    k_mutex_unlock(&devices_lock);
-
-    if (index >= object_count || index >= MAX_OBJECTS) {
-        return -EINVAL;
-    }
-
-    get_objects_table_from_dev(dev, &objs);
-
-    k_mutex_lock(&devices_objects_lock, K_FOREVER);
-    *object = objs[index];
-    k_mutex_unlock(&devices_objects_lock);
-    return 0;
 }
 
 /**
@@ -688,11 +697,9 @@ int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *obj
 static int get_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ **object)
 {
     BASIC_BAC_OBJ *objs = NULL;
-    k_mutex_lock(&devices_lock, K_FOREVER);
-    uint32_t object_count = dev->object_count;
-    k_mutex_unlock(&devices_lock);
+    uint32_t object_count = get_object_count(dev);
 
-    if (index >= object_count || index >= MAX_OBJECTS) {
+    if ((index >= object_count || index >= MAX_OBJECTS) && object_count !=0) {
         return -EINVAL;
     }
 
@@ -776,6 +783,182 @@ static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id
 }
 
 /**
+ * @brief Get the schedule table that belongs to a device.
+ *
+ * The schedule table has the same index in devices_schedules as the device in
+ * the devices table.
+ *
+ * @param dev Device entry (must point inside the devices table).
+ * @param schedule_table Set to the first element of the device's schedule table
+ *                        (MAX_SCHEDULES entries).
+ */
+static void get_schedules_table_from_dev(BAC_DEV *dev, BAC_SCHEDULE **schedule_table)
+{
+    *schedule_table = devices_schedules[(dev - devices)];
+}
+
+/**
+ * @brief Find a schedule of a device by its instance.
+ *
+ * Search the first schedule_count entries of the device's schedule table.
+ *
+ * @param dev Device to search in.
+ * @param instance instance of the schedule to find.
+ * @param schedule Set to the matching entry of the table (not a copy).
+ *
+ * @retval true The schedule was found.
+ * @retval false The device has no such schedule.
+ * 
+  * @note The returned pointer is not protected by devices_objects_lock once
+ *       this function returns: lock it before writing through it. 
+ */
+static bool get_schedule_of_dev(BAC_DEV *dev, uint32_t instance, BAC_SCHEDULE **schedule)
+{
+    BAC_SCHEDULE *schedules = NULL;
+    get_schedules_table_from_dev(dev, &schedules);
+    uint32_t count = get_schedule_count(dev);
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    for (uint32_t i = 0; i < count && i < MAX_SCHEDULES; i++) {
+        if (schedules[i].instance == instance) {
+            *schedule = &schedules[i];
+            k_mutex_unlock(&devices_objects_lock);
+            return true;
+        }
+    }
+    k_mutex_unlock(&devices_objects_lock);
+    return false;
+}
+
+/**
+ * @brief Get a pointer to a schedule of a device, searching by position.
+ *
+ * @param dev Device to read from.
+ * @param index Position of the object in the device's object table
+ *              (0 = first object).
+ * @param schedule Set to the entry of the table (not a copy).
+ *
+ * @retval 0 The object was found.
+ * @retval -EINVAL @p index is not lower than the object count.
+ *
+ * @note The returned pointer is not protected by devices_objects_lock once
+ *       this function returns: lock it before writing through it.
+ */
+static int get_schedule_of_dev_by_index(BAC_DEV *dev, uint32_t index, BAC_SCHEDULE **schedule)
+{
+    BAC_SCHEDULE *schedules = NULL;
+    uint32_t schedule_count = get_schedule_count(dev);
+
+    if ((index >= schedule_count || index >= MAX_OBJECTS) && schedule_count !=0) {
+        return -EINVAL;
+    }
+
+    get_schedules_table_from_dev(dev, &schedules);
+
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    *schedule = &schedules[index];
+    k_mutex_unlock(&devices_objects_lock);
+    return 0;
+}
+
+/**
+ * @brief Store a property value received from a device in its schedule.
+ *
+ * The field written depends on the value tag: WEEKLY_SCHEDULE update
+ * the schedule Weekly Schedule, CHARACTER_STRING updates the schedule name (at most 31
+ * characters). Other tags are ignored.
+ *
+ * @param dev Device that owns the object.
+ * @param instance Instance of the schedule to update.
+ * @param value Decoded property value.
+ *
+ * @retval 0 The object was updated (or the tag was ignored).
+ * @retval -ENOENT The device has no such object.
+ */
+static int update_schedule_object_properties(BAC_DEV *dev, uint32_t instance, BACNET_APPLICATION_DATA_VALUE *value)
+{
+    BAC_SCHEDULE *schedule = NULL;
+    if(!get_schedule_of_dev(dev, instance, &schedule)){
+        return -ENOENT;
+    }
+
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+
+    switch (value->tag)
+    {
+    case BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE:
+        for (size_t i = 0; i < 7; i++)
+        {
+            schedule->tv_count[i] = MIN(value->type.Weekly_Schedule.weeklySchedule[i].TV_Count, MAX_TV_PER_DAY);
+            if (value->type.Weekly_Schedule.weeklySchedule[i].TV_Count > MAX_TV_PER_DAY)
+            {
+                schedule->truncated = true;
+
+            }else
+            {
+                schedule->truncated = false;
+            }
+            
+            for (size_t j = 0; j < schedule->tv_count[i]; j++)
+            {
+                schedule->tv[i][j].tag = value->type.Weekly_Schedule.weeklySchedule[i].Time_Values[j].Value.tag;
+                schedule->tv[i][j].minute = value->type.Weekly_Schedule.weeklySchedule[i].Time_Values[j].Time.min;
+                schedule->tv[i][j].hour = value->type.Weekly_Schedule.weeklySchedule[i].Time_Values[j].Time.hour;
+                switch (schedule->tv[i][j].tag)
+                {
+                case BACNET_APPLICATION_TAG_ENUMERATED:
+                    schedule->tv[i][j].value.uint = value->type.Weekly_Schedule.weeklySchedule[i].Time_Values[j].Value.type.Enumerated;
+                    break;
+                
+                case BACNET_APPLICATION_TAG_REAL:
+                    schedule->tv[i][j].value.real = value->type.Weekly_Schedule.weeklySchedule[i].Time_Values[j].Value.type.Real;
+                    break;
+                
+                case BACNET_APPLICATION_TAG_SIGNED_INT:
+                    schedule->tv[i][j].value.signed_int = value->type.Weekly_Schedule.weeklySchedule[i].Time_Values[j].Value.type.Signed_Int;
+                    break;
+                
+                case BACNET_APPLICATION_TAG_UNSIGNED_INT:
+                    schedule->tv[i][j].value.uint = value->type.Weekly_Schedule.weeklySchedule[i].Time_Values[j].Value.type.Unsigned_Int;
+                    break;
+                
+                case BACNET_APPLICATION_TAG_BOOLEAN:
+                    schedule->tv[i][j].value.boolean = value->type.Weekly_Schedule.weeklySchedule[i].Time_Values[j].Value.type.Boolean;
+                    break;         
+
+                default:
+                    LOG_WRN("unknown tag %u", schedule->tv[i][j].tag);
+                    break;
+                }
+                
+            }
+            
+        }
+        break;
+
+    case BACNET_APPLICATION_TAG_CHARACTER_STRING:
+        {
+        const BACNET_CHARACTER_STRING *name = &value->type.Character_String;
+        size_t len = MIN(name->length, sizeof(schedule->name) - 1);
+    
+        if (name->length >= sizeof(schedule->name)) {
+            LOG_WRN("Schedule name too long, truncated");
+        }
+        memcpy(schedule->name, name->value, len);
+        schedule->name[len] = '\0';
+        LOG_INF("schedule - %u name: %s",schedule->instance, schedule->name);
+        break;
+        }
+
+    default:
+        LOG_WRN("value tag unknown");
+        break;
+    }
+
+    k_mutex_unlock(&devices_objects_lock);
+    return 0;
+}
+
+/**
  * @brief Get the number of devices currently stored in the table.
  *
  * @return Number of used entries (online or offline).
@@ -814,6 +997,120 @@ uint32_t get_object_count(BAC_DEV *dev){
     count = dev->object_count;
     k_mutex_unlock(&devices_lock);
     return count;
+}
+
+/**
+ * @brief Get the number of schedules of a device.
+ *
+ * The value comes from the number of schedules read from the device's Object_List, in the
+ * update_objects_of_device() function. It is 0 until the list has been read.
+ *
+ * @param dev Device entry.
+ *
+ * @return Number of schedules of the device.
+ */
+uint32_t get_schedule_count(BAC_DEV *dev){
+
+    uint32_t count = 0;
+
+    k_mutex_lock(&devices_lock, K_FOREVER);
+    count = dev->schedule_count;
+    k_mutex_unlock(&devices_lock);
+    return count;
+}
+
+/**
+ * @brief Copy an object of a device, searching by its type and instance.
+ *
+ * Search the first object_count entries of the device's object table.
+ *
+ * @param dev Device to search in.
+ * @param obj_id Type and instance of the object to find.
+ * @param object Copy of the object entry.
+ *
+ * @retval true The object was copied.
+ * @retval false The device has no such object.
+ */
+bool copy_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_OBJ *object)
+{
+    BASIC_BAC_OBJ *objs = NULL;
+    get_objects_table_from_dev(dev, &objs);
+
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    for (uint32_t i = 0; i < dev->object_count && i < MAX_OBJECTS; i++) {
+        if (objs[i].info.type == obj_id.type && objs[i].info.instance == obj_id.instance) {
+            *object = objs[i];
+            k_mutex_unlock(&devices_objects_lock);
+            return true;
+        }
+    }
+    k_mutex_unlock(&devices_objects_lock);
+    return false;
+}
+
+/**
+ * @brief Copy an object of a device, searching by position.
+ *
+ * @param dev Device to read from.
+ * @param index Position of the object in the device's object table
+ *              (0 = first object).
+ * @param object Copy of the object entry.
+ *
+ * @retval 0 The object was copied.
+ * @retval -EINVAL @p index is not lower than the object count.
+ */
+int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *object)
+{
+    BASIC_BAC_OBJ *objs = NULL;
+    k_mutex_lock(&devices_lock, K_FOREVER);
+    uint32_t object_count = dev->object_count;
+    k_mutex_unlock(&devices_lock);
+
+    if (index >= object_count || index >= MAX_OBJECTS) {
+        return -EINVAL;
+    }
+
+    get_objects_table_from_dev(dev, &objs);
+
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    *object = objs[index];
+    k_mutex_unlock(&devices_objects_lock);
+    return 0;
+}
+
+/**
+ * @brief Look up an online device in the device table.
+ *
+ * @param device_id BACnet device instance to look for.
+ * @param dev Pointer to the matching table entry.
+ *
+ * @retval 0 The device was found and is online.
+ * @retval -EHOSTUNREACH The device is known but offline.
+ * @retval -ENODEV The device is not in the table.
+ *
+ * @note The returned pointer refers to the table itself (not a copy) and is
+ *       no longer protected by the mutex once this function returns.
+ */
+int get_device_from_device_id(uint32_t device_id, BAC_DEV **dev)
+{
+    int ret = -ENODEV;
+
+    k_mutex_lock(&devices_lock, K_FOREVER);
+    for (size_t i = 0; i < MAX_DEVICES; i++) {
+        if (!devices[i].used || devices[i].device_id != device_id) {
+            continue;
+        }
+        if (devices[i].online) {
+            *dev = &devices[i];
+            ret = 0;
+        } else {
+            ret = -EHOSTUNREACH;
+        }
+        break;
+    }
+    k_mutex_unlock(&devices_lock);
+
+    return ret;
 }
 
 /**
@@ -898,77 +1195,6 @@ int request_read_objects(uint32_t device_id)
         k_work_submit_to_queue(&bacnet_wq, &read_work);
     }
     return ret;
-}
-
-/**
- * @brief Read Object_Name and Present_Value of one remote object (blocking).
- *
- * Build a RPM request with two properties, send it, and wait for the
- * answer (ACK, error, abort or reject) for at most RP_WINDOW_MS.
- *
- * @param dev Device to read from.
- * @param type Object type to read.
- * @param instance Object instance to read.
- *
- * The values are stored in the device table by the RPM-ACK handler.
- *
- * @retval 0 The answer was received and decoded.
- * @retval -ENOMEM No invoke ID available or request too big.
- * @retval -ETIMEDOUT No answer within RP_WINDOW_MS.
- * @retval -EBADMSG The answer could not be decoded.
- * @retval -EREMOTE The device answered with a BACnet Error.
- * @retval -ECONNABORTED The device answered with an Abort.
- * @retval -EPROTO The device answered with a Reject.
- */
-static int read_rpm_sync(BAC_DEV *dev, BACNET_OBJECT_TYPE type, uint32_t instance)
-{
-    uint8_t id;
-
-    /* Property list: built from the last element to the first one */
-    BACNET_PROPERTY_REFERENCE prop_pv = {
-        .propertyIdentifier = PROP_PRESENT_VALUE,
-        .propertyArrayIndex = BACNET_ARRAY_ALL,
-        .next = NULL,
-    };
-    BACNET_PROPERTY_REFERENCE prop_name = {
-        .propertyIdentifier = PROP_OBJECT_NAME,
-        .propertyArrayIndex = BACNET_ARRAY_ALL,
-        .next = &prop_pv,
-    };
-    /* Object list: one object here, chain several with ->next to batch them */
-    BACNET_READ_ACCESS_DATA request = {
-        .object_type = type,
-        .object_instance = instance,
-        .listOfProperties = &prop_name,
-        .next = NULL,
-    };
-
-    k_sem_reset(&rp_done);
-
-    /* Send and store the invoke ID in one critical section, so a fast
-     * response cannot be handled before rp_invoke is set. */
-    k_mutex_lock(&rp_lock, K_FOREVER);
-    rp_result = -ETIMEDOUT;
-    k_mutex_lock(&devices_lock, K_FOREVER);
-    id = Send_Read_Property_Multiple_Request_Address(
-        &dev->bac_addr, dev->max_apdu, rpm_pdu, sizeof(rpm_pdu), &request);
-    k_mutex_unlock(&devices_lock);
-    rp_invoke = id;                 /* id == 0 means "send failed" */
-    k_mutex_unlock(&rp_lock);
-
-    if (id == 0) {
-        return -ENOMEM;
-    }
-
-    if (k_sem_take(&rp_done, K_MSEC(RP_WINDOW_MS)) != 0) {
-        k_mutex_lock(&rp_lock, K_FOREVER);
-        rp_invoke = RP_NO_INVOKE;   /* ignore any late response */
-        k_mutex_unlock(&rp_lock);
-        tsm_free_invoke_id(id);
-        return -ETIMEDOUT;
-    }
-
-    return rp_result;
 }
 
 /**
@@ -1058,12 +1284,14 @@ static void update_objects_work_fn(struct k_work *work)
             uint32_t object_count = get_object_count(device);
             for (uint32_t i = 0; i < object_count && i < MAX_OBJECTS; i++) {
                 copy_object_of_dev_by_index(device, i, &obj);
-            int rc = read_rpm_sync(device, obj.info.type, obj.info.instance);
-            if (rc < 0) {
-                LOG_ERR("RPM failed on object %u: %d", i, rc);
-                break;
-            }
-    }  
+
+                
+                int rc = read_rpm_sync(device, obj.info.type, obj.info.instance);
+                if (rc < 0) {
+                    LOG_ERR("RPM failed on object %u: %d", i, rc);
+                    break;
+                }
+            }  
         }
         
         k_mutex_lock(&devices_lock, K_FOREVER);
