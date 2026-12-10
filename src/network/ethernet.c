@@ -15,10 +15,6 @@ LOG_MODULE_REGISTER(ETHERNET);
 
 #define ETH_DHCP_TIMEOUT K_SECONDS(30)
 
-/* IP du PC sur le meme reseau que la carte (verifier avec ipconfig) */
-#define ETH_TEST_IP   "192.168.141.1"
-#define ETH_TEST_PORT 4242
-
 static struct net_if *eth_iface;
 
 /* Un callback par couche : interface (L2) et IPv4 */
@@ -226,26 +222,60 @@ int ethernet_send_udp(const char *ip, uint16_t port, const void *data, size_t le
     return sent;
 }
 
+/* Tache de supervision : active l'Ethernet, puis ne logue
+ * qu'aux changements d'etat du lien */
 void ethernet_task(void *p1, void *p2, void *p3)
 {
     ARG_UNUSED(p1);
     ARG_UNUSED(p2);
     ARG_UNUSED(p3);
 
-    static const char msg[] = "Ping W5500 ESP32-S3";
+    enum eth_state {
+        ETH_ST_UNKNOWN,
+        ETH_ST_NO_LINK,
+        ETH_ST_WAIT_DHCP,
+        ETH_ST_CONNECTED,
+    };
+    enum eth_state last = ETH_ST_UNKNOWN;
 
-    while (ethernet_connection() != 0) {
-        k_sleep(K_SECONDS(5));
+    /* Une seule tentative suffit : si le cable est absent ou le DHCP lent,
+     * le handler relance le DHCP tout seul a chaque IF_UP. */
+    int ret = ethernet_connection();
+
+    if (ret == -ENODEV) {
+        LOG_ERR("W5500 not available, Ethernet task stopped");
+        return;
     }
 
     while (1) {
+        enum eth_state state;
+
         if (ethernet_connected) {
-            ethernet_send_udp(ETH_TEST_IP, ETH_TEST_PORT, msg, sizeof(msg) - 1);
+            state = ETH_ST_CONNECTED;
         } else if (!net_if_is_up(eth_iface)) {
-            LOG_WRN("Ethernet: no link (cable unplugged?)");
+            state = ETH_ST_NO_LINK;
         } else {
-            LOG_WRN("Ethernet: link up, waiting for DHCP lease...");
+            state = ETH_ST_WAIT_DHCP;
         }
-        k_sleep(K_SECONDS(5));
+
+        /* Log uniquement lors d'un changement d'etat */
+        if (state != last) {
+            switch (state) {
+            case ETH_ST_NO_LINK:
+                LOG_WRN("Ethernet: no link (cable unplugged?)");
+                break;
+            case ETH_ST_WAIT_DHCP:
+                LOG_WRN("Ethernet: link up, waiting for DHCP lease...");
+                break;
+            case ETH_ST_CONNECTED:
+                LOG_INF("Ethernet: connected");
+                break;
+            default:
+                break;
+            }
+            last = state;
+        }
+
+        k_sleep(K_SECONDS(1));
     }
 }

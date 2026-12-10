@@ -16,7 +16,7 @@ int ethernet_disconnection(void);
 /* Envoie un datagramme UDP, force par l'interface Ethernet. */
 int ethernet_send_udp(const char *ip, uint16_t port, const void *data, size_t len);
 
-/* Tache de test : connexion puis ping UDP toutes les 5 s. */
+/* Supervision task: brings Ethernet up, then logs link state changes. */
 void ethernet_task(void *p1, void *p2, void *p3);
 
 #endif

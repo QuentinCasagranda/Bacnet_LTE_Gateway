@@ -119,7 +119,7 @@
 	w5500: w5500@0 {
 		compatible = "wiznet,w5500";
 		reg = <0>;
-		spi-max-frequency = <2000000>; /* À augmenter si besoin de réduire la latence*/
+		spi-max-frequency = <8000000>; /* À augmenter si besoin de réduire la latence*/
 		int-gpios = <&gpio0 4 GPIO_ACTIVE_LOW>;
 		reset-gpios = <&gpio0 16 GPIO_ACTIVE_LOW>;
 		local-mac-address = [00 08 dc 01 02 03];
