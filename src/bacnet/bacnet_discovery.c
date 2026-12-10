@@ -1079,6 +1079,63 @@ int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *obj
 }
 
 /**
+ * @brief Copy a schedule of a device, searching by its instance.
+ *
+ * Search the first schedule_count entries of the device's schedule table.
+ *
+ * @param dev Device to search in.
+ * @param instance instance of the schedule to find.
+ * @param schedule Copy of the schedule entry.
+ *
+ * @retval true The schedule was copied.
+ * @retval false The device has no such schedule.
+ */
+bool copy_schedule_of_dev(BAC_DEV *dev, uint32_t instance, BAC_SCHEDULE *schedule)
+{
+    BAC_SCHEDULE *schedules = NULL;
+    get_schedules_table_from_dev(dev, &schedules);
+    uint32_t count = get_schedule_count(dev);
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    for (uint32_t i = 0; i < count && i < MAX_SCHEDULES; i++) {
+        if (schedules[i].instance == instance) {
+            *schedule = schedules[i]; 
+            k_mutex_unlock(&devices_objects_lock);
+            return true;
+        }
+    }
+    k_mutex_unlock(&devices_objects_lock);
+    return false;
+}
+
+/**
+ * @brief Copy a schedule of a device, searching by position.
+ *
+ * @param dev Device to read from.
+ * @param index Position of the schedule in the device's schedule table
+ *              (0 = first object).
+ * @param schedule Copy of the schedule entry.
+ *
+ * @retval 0 The schedule was copied.
+ * @retval -EINVAL @p index is not lower than the schedule count.
+ */
+int copy_schedule_of_dev_by_index(BAC_DEV *dev, uint32_t index, BAC_SCHEDULE *schedule)
+{
+    BAC_SCHEDULE *schedules = NULL;
+    uint32_t count = get_schedule_count(dev);
+
+    if (index >= count || index >= MAX_SCHEDULES) {
+        return -EINVAL;
+    }
+
+    get_schedules_table_from_dev(dev, &schedules);
+
+    k_mutex_lock(&devices_objects_lock, K_FOREVER);
+    *schedule = schedules[index];
+    k_mutex_unlock(&devices_objects_lock);
+    return 0;
+}
+
+/**
  * @brief Look up an online device in the device table.
  *
  * @param device_id BACnet device instance to look for.
