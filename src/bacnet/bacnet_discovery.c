@@ -57,6 +57,7 @@ static BAC_DEV *volatile rp_dev;
 static uint8_t rpm_pdu[MAX_PDU];
 
 static int get_schedule_of_dev_by_index(BAC_DEV *dev, uint32_t index, BAC_SCHEDULE **schedule);
+static int update_schedule_object_properties(BAC_DEV *dev, uint32_t instance, BACNET_APPLICATION_DATA_VALUE *value);
 static void update_device_array(uint32_t device_id, const BACNET_ADDRESS *addr, uint16_t max_apdu);
 static int get_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ **object);
 static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BACNET_APPLICATION_DATA_VALUE *value);
@@ -131,24 +132,28 @@ static void rpm_ack_handle_data(BACNET_READ_ACCESS_DATA *rpm_data)
                     case PROP_PRESENT_VALUE:
                         rc = update_device_object_properties(rp_dev, obj_id, value);
                         if (rc < 0){
-                            LOG_ERR("Cannot update device: %i", rc);
+                            LOG_ERR("Cannot update device_object: %i", rc);
                         }
                         break;
 
                     case PROP_OBJECT_NAME:
                         if (obj_id.type == OBJECT_SCHEDULE )
                         {
-                            /* code */
+                            rc = update_schedule_object_properties(rp_dev, obj_id.instance, value);
                         }else
                         {
                             rc = update_device_object_properties(rp_dev, obj_id, value);
                         }
                         if (rc < 0){
-                            LOG_ERR("Cannot update device: %i", rc);
+                            LOG_ERR("Cannot update device_object: %i", rc);
                         }
                         break;
                     
                     case PROP_WEEKLY_SCHEDULE: 
+                        rc = update_schedule_object_properties(rp_dev, obj_id.instance, value);
+                        if (rc < 0){
+                            LOG_ERR("Cannot update device_object: %i", rc);
+                        }
                         break;
                     default:
                         LOG_INF("%s", bactext_property_name(property_id));
@@ -923,8 +928,12 @@ static int update_schedule_object_properties(BAC_DEV *dev, uint32_t instance, BA
                 
                 case BACNET_APPLICATION_TAG_BOOLEAN:
                     schedule->tv[i][j].value.boolean = value->type.Weekly_Schedule.weeklySchedule[i].Time_Values[j].Value.type.Boolean;
-                    break;         
-
+                    break; 
+                
+                case BACNET_APPLICATION_TAG_NULL:
+                    schedule->tv[i][j].value.uint = 0;
+                    break;        
+                
                 default:
                     LOG_WRN("unknown tag %u", schedule->tv[i][j].tag);
                     break;
@@ -1330,6 +1339,7 @@ static void update_objects_work_fn(struct k_work *work)
     while (k_msgq_get(&read_q, &id, K_NO_WAIT) == 0) {
         BAC_DEV *device = NULL;
         BASIC_BAC_OBJ obj;
+        BAC_SCHEDULE schedule;
         int ret = get_device_from_device_id(id, &device);
         if (ret < 0)
         {
@@ -1338,17 +1348,27 @@ static void update_objects_work_fn(struct k_work *work)
 
         if (ret == 0) {  
             ret = update_objects_of_device(device);
+            uint32_t schedule_count = get_schedule_count(device);
             uint32_t object_count = get_object_count(device);
             for (uint32_t i = 0; i < object_count && i < MAX_OBJECTS; i++) {
                 copy_object_of_dev_by_index(device, i, &obj);
 
-                
                 int rc = read_rpm_sync(device, obj.info.type, obj.info.instance);
                 if (rc < 0) {
                     LOG_ERR("RPM failed on object %u: %d", i, rc);
                     break;
                 }
-            }  
+            }
+            
+            for (uint32_t i = 0; i < schedule_count && i < MAX_SCHEDULES; i++) {
+                copy_schedule_of_dev_by_index(device, i, &schedule);
+
+                int rc = read_rpm_sync(device, OBJECT_SCHEDULE, schedule.instance);
+                if (rc < 0) {
+                    LOG_ERR("RPM failed on object %u: %d", i, rc);
+                    break;
+                }
+            }
         }
         
         k_mutex_lock(&devices_lock, K_FOREVER);
