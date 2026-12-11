@@ -626,6 +626,262 @@ static struct http_resource_detail_dynamic bacnet_get_object_property_resource_d
 	.user_data = NULL,
 };
 
+static int bacnet_get_schedule_property_handler(struct http_client_ctx *client,
+										enum http_transaction_status status,
+										const struct http_request_ctx *request_ctx,
+										struct http_response_ctx *response_ctx,
+										void *user_data)
+{
+
+    BAC_DEV *device = NULL;
+    BAC_SCHEDULE schedule;
+    size_t json_size = 0;
+    size_t offset = 0;
+
+	ARG_UNUSED(request_ctx);
+    ARG_UNUSED(user_data);
+
+    if (status != HTTP_SERVER_REQUEST_DATA_FINAL) {
+        return 0;
+    }
+
+    LOG_INF("url: %s", client->url_buffer);  
+    char param_buff[32];
+    
+    if (!get_query_param(client->url_buffer, "device_id", param_buff, 32)) {
+        return -EINVAL;
+    }
+    uint32_t id = strtoul(param_buff, NULL , 10);
+
+    if (!get_query_param(client->url_buffer, "object_instance", param_buff, 32)) {
+        return -EINVAL;
+    }
+    uint32_t instance = strtoul(param_buff, NULL , 10);
+
+	int rc = get_device_from_device_id(id, &device);
+    if (rc < 0 || device == NULL)
+    {
+    	LOG_ERR("Failed to get device : %i", rc);
+        response_ctx->status = HTTP_404_NOT_FOUND;
+        response_ctx->final_chunk = true;
+        return 0;
+	}
+
+    if (!copy_schedule_of_dev(device, instance, &schedule))
+    {
+        response_ctx->status = HTTP_404_NOT_FOUND;
+        response_ctx->final_chunk = true;
+        return 0;
+    }
+
+    {
+        /* '\0' */
+        json_size = 1;
+
+        json_size += snprintf(
+            NULL,
+            0,
+            "{\"name\":\"%s\",\"truncated\":\"%s\",\"tv_count\":[%u,%u,%u,%u,%u,%u,%u],\"tv\":[",
+            schedule.name,
+            (schedule.truncated)?"true":"false",
+            schedule.tv_count[0],schedule.tv_count[1],schedule.tv_count[2],
+            schedule.tv_count[3],schedule.tv_count[4],schedule.tv_count[5],schedule.tv_count[6]);
+
+        for (size_t i = 0; i < 7; i++)
+        {
+            /* '[' or ',' + '['*/
+            json_size += (i==0)? 1 : 2;
+            for (size_t j = 0; j < schedule.tv_count[i]; j++)
+            {
+                switch (schedule.tv[i][j].tag)
+                {
+                case BACNET_APPLICATION_TAG_REAL:
+                    json_size += snprintf(
+                        NULL,
+                        0,
+                        "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%f}",
+                        (j == 0) ? "" : ",",
+                        schedule.tv[i][j].hour,
+                        schedule.tv[i][j].minute,
+                        schedule.tv[i][j].tag,
+                        (double)schedule.tv[i][j].value.real);
+                    break;
+
+                case BACNET_APPLICATION_TAG_SIGNED_INT:
+                    json_size += snprintf(
+                        NULL,
+                        0,
+                        "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%i}",
+                        (j == 0) ? "" : ",",
+                        schedule.tv[i][j].hour,
+                        schedule.tv[i][j].minute,
+                        schedule.tv[i][j].tag,
+                        schedule.tv[i][j].value.signed_int);
+                    break;
+
+                case BACNET_APPLICATION_TAG_BOOLEAN:
+                    json_size += snprintf(
+                        NULL,
+                        0,
+                        "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%s}",
+                        (j == 0) ? "" : ",",
+                        schedule.tv[i][j].hour,
+                        schedule.tv[i][j].minute,
+                        schedule.tv[i][j].tag,
+                        (schedule.tv[i][j].value.boolean)?"true":"false");
+                    break;
+                
+                default:
+                    json_size += snprintf(
+                        NULL,
+                        0,
+                        "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%u}",
+                        (j == 0) ? "" : ",",
+                        schedule.tv[i][j].hour,
+                        schedule.tv[i][j].minute,
+                        schedule.tv[i][j].tag,
+                        schedule.tv[i][j].value.uint);
+                    break;
+                }            
+            }
+            /* ']' */
+            json_size += 1;
+        }
+
+        /* ']}' */
+            json_size += 2;
+
+        if (json_size != json_buf_size) {
+            if (json_buf == NULL)
+            {
+                json_buf = k_malloc(json_size);
+                if (json_buf == NULL) {
+                    LOG_ERR("Failed to allocate JSON buffer");
+                    return -ENOMEM;
+                }else
+                {
+                    json_buf_size = json_size;
+                }
+            }else
+            {
+                char *new_buf = k_realloc(json_buf, json_size);
+
+                if (new_buf == NULL) {
+                    LOG_ERR("Failed to resize JSON buffer");
+                    return -ENOMEM;
+                }
+
+                json_buf = new_buf;
+                json_buf_size = json_size;
+            }
+            
+        }
+        
+        
+        offset = 0;
+        
+
+        offset += snprintf(
+            json_buf + offset,
+            json_size - offset,
+            "{\"name\":\"%s\",\"truncated\":\"%s\",\"tv_count\":[%u,%u,%u,%u,%u,%u,%u],\"tv\":[",
+            schedule.name,
+            (schedule.truncated)?"true":"false",
+            schedule.tv_count[0],schedule.tv_count[1],schedule.tv_count[2],
+            schedule.tv_count[3],schedule.tv_count[4],schedule.tv_count[5],schedule.tv_count[6]);
+
+        for (size_t i = 0; i < 7; i++)
+        {
+        
+            offset += snprintf(json_buf + offset,
+                    json_size - offset,
+                    "%s", (i==0)? "[" : ",[");
+
+
+            for (size_t j = 0; j < schedule.tv_count[i]; j++)
+            {
+                switch (schedule.tv[i][j].tag)
+                {
+                case BACNET_APPLICATION_TAG_REAL:
+                    json_size += snprintf(
+                        json_buf + offset,
+                        json_size - offset,
+                        "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%f}",
+                        (j == 0) ? "" : ",",
+                        schedule.tv[i][j].hour,
+                        schedule.tv[i][j].minute,
+                        schedule.tv[i][j].tag,
+                        (double)schedule.tv[i][j].value.real);
+                    break;
+
+                case BACNET_APPLICATION_TAG_SIGNED_INT:
+                    json_size += snprintf(
+                        json_buf + offset,
+                        json_size - offset,
+                        "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%i}",
+                        (j == 0) ? "" : ",",
+                        schedule.tv[i][j].hour,
+                        schedule.tv[i][j].minute,
+                        schedule.tv[i][j].tag,
+                        schedule.tv[i][j].value.signed_int);
+                    break;
+
+                case BACNET_APPLICATION_TAG_BOOLEAN:
+                    json_size += snprintf(
+                        json_buf + offset,
+                        json_size - offset,
+                        "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%s}",
+                        (j == 0) ? "" : ",",
+                        schedule.tv[i][j].hour,
+                        schedule.tv[i][j].minute,
+                        schedule.tv[i][j].tag,
+                        (schedule.tv[i][j].value.boolean)?"true":"false");
+                    break;
+                
+                default:
+                    json_size += snprintf(
+                        json_buf + offset,
+                        json_size - offset,
+                        "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%u}",
+                        (j == 0) ? "" : ",",
+                        schedule.tv[i][j].hour,
+                        schedule.tv[i][j].minute,
+                        schedule.tv[i][j].tag,
+                        schedule.tv[i][j].value.uint);
+                    break;
+                }            
+            }
+
+            offset += snprintf(json_buf + offset,
+                    json_size - offset,
+                    "]");
+        }
+        
+        offset += snprintf(json_buf + offset,
+                    json_size - offset,
+                    "]}");
+
+        
+
+    }
+    response_ctx->body = json_buf;
+    response_ctx->body_len = offset;
+    response_ctx->final_chunk = true;
+
+
+    return 0;
+}
+
+static struct http_resource_detail_dynamic bacnet_get_schedule_property_resource_detail = {
+	.common = {
+			.type = HTTP_RESOURCE_TYPE_DYNAMIC,
+			.bitmask_of_supported_http_methods = BIT(HTTP_GET),
+		},
+	.cb = bacnet_get_schedule_property_handler,
+	.user_data = NULL,
+};
+
+
 /**
  * @brief Value tag used when the object's Present_Value has not been read yet.
  */
@@ -915,6 +1171,8 @@ HTTP_RESOURCE_DEFINE(post_bacnet_read_objects_resource, http_service, "/bacnet/r
 HTTP_RESOURCE_DEFINE(bacnet_get_objects_resource, http_service, "/bacnet/objects", &bacnet_get_objects_resource_detail);
 
 HTTP_RESOURCE_DEFINE(bacnet_get_object_property_resource, http_service, "/bacnet/object/property", &bacnet_get_object_property_resource_detail);
+
+HTTP_RESOURCE_DEFINE(bacnet_get_schedule_property_resource, http_service, "/bacnet/object/schedule", &bacnet_get_schedule_property_resource_detail);
 
 HTTP_RESOURCE_DEFINE(bacnet_whois_resource, http_service, "/bacnet/whois", &bacnet_whois_detail);
 

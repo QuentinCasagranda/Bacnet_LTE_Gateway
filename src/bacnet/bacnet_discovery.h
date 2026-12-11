@@ -82,7 +82,11 @@ int get_objects_from_device(BAC_DEV *dev);
 
 int copy_object_of_dev_by_index(BAC_DEV *dev, uint32_t index, BASIC_BAC_OBJ *object);
 
+int copy_schedule_of_dev_by_index(BAC_DEV *dev, uint32_t index, BAC_SCHEDULE *schedule);
+
 bool copy_object_of_dev(BAC_DEV *dev, BACNET_OBJECT_ID obj_id, BASIC_BAC_OBJ *object);
+
+bool copy_schedule_of_dev(BAC_DEV *dev, uint32_t instance, BAC_SCHEDULE *schedule);
 
 int request_read_objects(uint32_t device_id);
 
