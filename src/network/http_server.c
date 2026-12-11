@@ -803,7 +803,7 @@ static int bacnet_get_schedule_property_handler(struct http_client_ctx *client,
                 switch (schedule.tv[i][j].tag)
                 {
                 case BACNET_APPLICATION_TAG_REAL:
-                    json_size += snprintf(
+                    offset += snprintf(
                         json_buf + offset,
                         json_size - offset,
                         "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%f}",
@@ -815,7 +815,7 @@ static int bacnet_get_schedule_property_handler(struct http_client_ctx *client,
                     break;
 
                 case BACNET_APPLICATION_TAG_SIGNED_INT:
-                    json_size += snprintf(
+                    offset += snprintf(
                         json_buf + offset,
                         json_size - offset,
                         "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%i}",
@@ -827,7 +827,7 @@ static int bacnet_get_schedule_property_handler(struct http_client_ctx *client,
                     break;
 
                 case BACNET_APPLICATION_TAG_BOOLEAN:
-                    json_size += snprintf(
+                    offset += snprintf(
                         json_buf + offset,
                         json_size - offset,
                         "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%s}",
@@ -839,7 +839,7 @@ static int bacnet_get_schedule_property_handler(struct http_client_ctx *client,
                     break;
                 
                 default:
-                    json_size += snprintf(
+                    offset += snprintf(
                         json_buf + offset,
                         json_size - offset,
                         "%s{\"hour\":\"%u\",\"minute\":\"%u\",\"tag\":%u,\"value\":%u}",
