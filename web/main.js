@@ -3,6 +3,7 @@ const openDevices = new Set();      // devices dépliés (conservés lors d'un r
 const objectsCache = new Map();     // device_id -> liste d'objets déjà reçue
 let devicesCache = [];
 const propertyCache = new Map();    // "device/type/instance" -> { name, value }
+const scheduleNames = new Map();    // "device/instance" -> nom du schedule
 
 /* Petit helper : crée un élément sans jamais passer par innerHTML */
 function el(tag, props = {}, ...children) {
@@ -88,7 +89,7 @@ function valueInput(type, current) {
 }
 
 function closeEditor(group) {
-	group.querySelector(".editor")?.remove();
+	group.querySelector(".editor, .schedule-view")?.remove();
 }
 
 function openEditor(group, deviceId, type, instance, chip) {
@@ -163,6 +164,175 @@ async function confirmWrite(deviceId, type, instance, chip, written, status) {
 	status.textContent = "Valeur inchangée : écriture refusée par l'appareil, ou priorité plus forte active.";
 }
 
+/* ---------- Schedules : vue agenda de la semaine ---------- */
+const DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];   // ordre BACnet : 0 = lundi
+const TAG_NULL = 0, TAG_BOOLEAN = 1, TAG_REAL = 4;
+const SLOT_COLORS = 5;
+
+function hhmm(minutes) {
+	return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+function formatScheduleValue(tv) {
+	if (tv.tag === TAG_BOOLEAN) return tv.value ? "actif" : "inactif";
+	if (tv.tag === TAG_REAL) return formatValue(tv.value);
+	return String(tv.value);
+}
+
+function scheduleChip(deviceId, instance, group) {
+	const chip = el("button", { type: "button", className: "chip" }, String(instance));
+	const name = scheduleNames.get(`${deviceId}/${instance}`);
+	if (name) { chip.textContent = `${instance} · ${name}`; chip.title = name; }
+	chip.addEventListener("click", () => openSchedule(group, deviceId, instance, chip));
+	return chip;
+}
+
+/* Une colonne par jour ; chaque plage dure jusqu'à la suivante (ou minuit).
+ * Une entrée NULL rend la main (relinquish) : pas de bloc jusqu'à la suivante. */
+function daySlots(entries) {
+	const sorted = entries
+		.map(tv => ({ ...tv, start: Number(tv.hour) * 60 + Number(tv.minute) }))
+		.sort((a, b) => a.start - b.start);
+
+	return sorted.flatMap((tv, i) => {
+		if (tv.tag === TAG_NULL) return [];
+		const end = i + 1 < sorted.length ? sorted[i + 1].start : 24 * 60;
+		if (end <= tv.start) return [];
+		return [{ start: tv.start, end, value: formatScheduleValue(tv) }];
+	});
+}
+
+function dayColumn(slots, colorOf) {
+	const column = el("div", { className: "day" });
+	for (const { start, end, value } of slots) {
+		const label = `${hhmm(start)}–${hhmm(end)}`;
+		const slot = el("div", { className: `slot v${colorOf(value)}`, title: `${label} : ${value}` },
+			el("strong", {}, value), el("span", {}, label));
+		slot.style.top = `${start / 14.4}%`;
+		slot.style.height = `${(end - start) / 14.4}%`;
+		column.append(slot);
+	}
+	return column;
+}
+
+/* Zoom vertical : hauteur d'une journée = BASE_DAY_HEIGHT × niveau.
+ * Le niveau initial est choisi pour que la plus courte plage reste lisible. */
+const BASE_DAY_HEIGHT = 480;   // px, comme --day-height dans index.html
+const ZOOM_LEVELS = [1, 2, 4, 8];
+const MIN_SLOT_PX = 28;
+
+function renderCalendar(schedule) {
+	/* même valeur -> même couleur sur toute la semaine */
+	const colors = new Map();
+	const colorOf = v => {
+		if (!colors.has(v)) colors.set(v, colors.size % SLOT_COLORS);
+		return colors.get(v);
+	};
+
+	const days = DAYS.map((_, i) => daySlots(schedule.tv?.[i] ?? []));
+	const all = days.flat();
+	const shortest = Math.min(...all.map(s => s.end - s.start));
+	const firstStart = Math.min(...all.map(s => s.start));
+
+	/* une étiquette par heure ; seules celles des multiples de 3 h restent à 1× */
+	const hours = el("div", { className: "hours" },
+		...Array.from({ length: 25 }, (_, h) => {
+			const label = el("span", { className: h % 3 ? "minor" : "" }, `${h} h`);
+			label.style.top = `${h / 24 * 100}%`;
+			return label;
+		}));
+
+	const calendar = el("div", { className: "calendar" },
+		el("div", {}),
+		...DAYS.map(d => el("div", { className: "day-name" }, d)),
+		hours,
+		...days.map(slots => dayColumn(slots, colorOf)));
+	const scroller = el("div", { className: "calendar-scroll" }, calendar);
+
+	const zoomOut = el("button", { type: "button", title: "Dézoomer" }, "−");
+	const zoomIn = el("button", { type: "button", title: "Zoomer" }, "+");
+	const level = el("span", { className: "zoom-level" });
+	let zoom = 0;
+
+	const dayHeight = () => BASE_DAY_HEIGHT * ZOOM_LEVELS[zoom];
+	const viewHeight = () => scroller.clientHeight - (calendar.querySelector(".day-name")?.offsetHeight ?? 0);
+
+	function setZoom(index, minute) {
+		zoom = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, index));
+		const z = ZOOM_LEVELS[zoom];
+		calendar.style.setProperty("--day-height", `${dayHeight()}px`);
+		calendar.classList.toggle("detailed", z > 1);
+		level.textContent = `${z}×`;
+		zoomOut.disabled = zoom === 0;
+		zoomIn.disabled = zoom === ZOOM_LEVELS.length - 1;
+		if (minute !== undefined) scroller.scrollTop = minute / 1440 * dayHeight();
+	}
+
+	/* garde l'heure au centre de la vue au même endroit en changeant de zoom */
+	function step(delta) {
+		const half = viewHeight() / 2;
+		const center = (scroller.scrollTop + half) / dayHeight() * 1440;
+		setZoom(zoom + delta);
+		scroller.scrollTop = center / 1440 * dayHeight() - half;
+	}
+
+	zoomOut.addEventListener("click", () => step(-1));
+	zoomIn.addEventListener("click", () => step(1));
+	scroller.addEventListener("wheel", e => {
+		if (!e.ctrlKey) return;
+		e.preventDefault();
+		step(e.deltaY < 0 ? 1 : -1);
+	}, { passive: false });
+
+	const initial = ZOOM_LEVELS.findIndex(z => shortest * BASE_DAY_HEIGHT / 1440 * z >= MIN_SLOT_PX);
+	setZoom(initial < 0 ? ZOOM_LEVELS.length - 1 : initial);
+	/* une fois dans la page : on se place juste avant la première plage */
+	if (Number.isFinite(firstStart))
+		requestAnimationFrame(() => setZoom(zoom, Math.max(0, firstStart - 30)));
+
+	return el("div", {},
+		el("div", { className: "calendar-tools" },
+			el("span", {}, "Zoom"), zoomOut, level, zoomIn,
+			el("span", { className: "hint" }, "Ctrl + molette")),
+		scroller);
+}
+
+async function openSchedule(group, deviceId, instance, chip) {
+	closeEditor(group);
+	const content = el("div", { className: "status" }, "Chargement du planning…");
+	const close = el("button", { type: "button" }, "Fermer");
+	const title = el("span", { className: "target" }, `schedule ${instance}`);
+	const view = el("div", { className: "schedule-view" },
+		el("div", { className: "schedule-head" }, title, close),
+		content);
+	close.addEventListener("click", () => view.remove());
+	group.append(view);
+
+	try {
+		const params = new URLSearchParams({ device_id: deviceId, object_instance: instance });
+		const schedule = await (await api(`/bacnet/object/schedule?${params}`)).json();
+		if (schedule.name) {
+			scheduleNames.set(`${deviceId}/${instance}`, schedule.name);
+			title.textContent = `schedule ${instance} · ${schedule.name}`;
+			chip.textContent = `${instance} · ${schedule.name}`;
+			chip.title = schedule.name;
+		}
+		const parts = [];
+		if (schedule.truncated === "true" || schedule.truncated === true)
+			parts.push(el("div", { className: "status error" }, "Plus de 8 plages par jour : planning tronqué."));
+		if (!(schedule.tv ?? []).some(day => day.length))
+			parts.push(el("div", { className: "status" }, "Aucune plage horaire définie."));
+		parts.push(renderCalendar(schedule));
+		content.replaceWith(...parts);
+	} catch (e) {
+		console.error(e.message);
+		content.className = "status error";
+		content.textContent = e.message.endsWith("404")
+			? "Planning indisponible (pas encore lu sur l'appareil)."
+			: "Échec du chargement du planning.";
+	}
+}
+
 /* ---------- Objets d'un device ---------- */
 function renderObjects(body, objects, deviceId) {
 	body.replaceChildren();
@@ -177,7 +347,9 @@ function renderObjects(body, objects, deviceId) {
 	Object.keys(groups).sort().forEach(type => {
 		const group = el("div", { className: "group" });
 		const chips = el("div", { className: "chips" },
-			...groups[type].sort((a, b) => a - b).map(n => objectChip(deviceId, type, n, group)));
+			...groups[type].sort((a, b) => a - b).map(n => type === "schedule"
+				? scheduleChip(deviceId, n, group)
+				: objectChip(deviceId, type, n, group)));
 		group.append(
 			el("div", { className: "type" }, type, el("small", {}, `(${groups[type].length})`)),
 			chips);
@@ -250,8 +422,8 @@ function renderDevices() {
 async function fetchBacnetDevices() {
 	try {
 		devicesCache = await (await api("/bacnet")).json();
-		/* Pas de re-rendu pendant une saisie : il effacerait l'éditeur ouvert */
-		if (!document.querySelector(".editor")) renderDevices();
+		/* Pas de re-rendu pendant une saisie ou un planning ouvert : il les effacerait */
+		if (!document.querySelector(".editor, .schedule-view")) renderDevices();
 	} catch (e) { console.error(e.message); }
 }
 

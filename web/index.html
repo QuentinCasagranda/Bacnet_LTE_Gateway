@@ -11,12 +11,23 @@
   --bg: #f5f6f7; --surface: #fff; --text: #1b2227; --muted: #66727c;
   --line: #d8dde1; --accent: #0b6e8a; --accent-bg: #e3f1f5; --ok: #1d7a46;
   --not-ok: #792222;
+  /* plages des schedules : fond / texte */
+  --s0-bg: #dbeef4; --s0: #0b5d75;
+  --s1-bg: #e6f2e0; --s1: #2f6a1d;
+  --s2-bg: #fbecd9; --s2: #8a4a07;
+  --s3-bg: #ece6f6; --s3: #5a3c8c;
+  --s4-bg: #f8e1e4; --s4: #8c2a3a;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14181b; --surface: #1c2226; --text: #e6eaed; --muted: #8d9aa4;
     --line: #2f383e; --accent: #5cc0dc; --accent-bg: #1a2e35; --ok: #5cc98a;
     --not-ok: #c04a4a;
+    --s0-bg: #1a3540; --s0: #8fd6ea;
+    --s1-bg: #213521; --s1: #a6d98f;
+    --s2-bg: #3d2c17; --s2: #f0bd7d;
+    --s3-bg: #2e2642; --s3: #c6b2ec;
+    --s4-bg: #3e2026; --s4: #ef9eab;
   }
 }
 * { 
@@ -246,6 +257,152 @@ input[type=search] {
 .editor .status.error {
   color: var(--not-ok);
 }
+
+/* Schedule : vue agenda de la semaine, sous le groupe "schedule" */
+.schedule-view {
+  grid-column: 1 / -1;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.schedule-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-head .target {
+  font-weight: 500;
+}
+
+.schedule-head button {
+  margin-left: auto;
+  padding: 4px 12px;
+}
+
+.schedule-view .status {
+  padding: 8px 0 0;
+}
+
+.schedule-view .status.error {
+  color: var(--not-ok);
+}
+
+.calendar-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: .82rem;
+  color: var(--muted);
+}
+
+.calendar-tools button {
+  min-width: 2rem;
+  padding: 2px 8px;
+}
+
+.calendar-tools .zoom-level {
+  min-width: 2rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.calendar-tools .hint {
+  margin-left: auto;
+  font-size: .72rem;
+}
+
+/* défilement vertical quand on zoome ; les noms des jours restent visibles */
+.calendar-scroll {
+  overflow: auto;
+  max-height: min(70vh, 560px);
+  margin-top: 6px;
+}
+
+.calendar .day-name {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
+}
+
+.calendar:not(.detailed) .hours .minor {
+  display: none;
+}
+
+.calendar .hours span:first-child {
+  transform: none;
+}
+
+.calendar {
+  --day-height: 480px;
+  min-width: 560px;
+  display: grid;
+  grid-template-columns: 2.5rem repeat(7, 1fr);
+  grid-template-rows: auto var(--day-height);
+  column-gap: 3px;
+  padding-bottom: 10px;
+}
+
+.calendar .day-name {
+  text-align: center;
+  font-size: .82rem;
+  font-weight: 500;
+  color: var(--muted);
+  padding-bottom: 4px;
+}
+
+.calendar .hours {
+  position: relative;
+}
+
+.calendar .hours span {
+  position: absolute;
+  right: 4px;
+  transform: translateY(-50%);
+  font-size: .7rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.calendar .day {
+  position: relative;
+  background-color: var(--surface);
+  /* une ligne par heure, plus marquée toutes les 3 h */
+  background-image:
+    repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px calc(var(--day-height) / 8)),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--line) 45%, transparent) 0 1px, transparent 1px calc(var(--day-height) / 24));
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.calendar .slot {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  display: flex;
+  flex-direction: column;
+  padding: 1px 4px;
+  overflow: hidden;
+  border-radius: 4px;
+  border-left: 3px solid currentColor;
+  font-size: .72rem;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.calendar .slot span {
+  opacity: .8;
+}
+
+.slot.v0 { background: var(--s0-bg); color: var(--s0); }
+.slot.v1 { background: var(--s1-bg); color: var(--s1); }
+.slot.v2 { background: var(--s2-bg); color: var(--s2); }
+.slot.v3 { background: var(--s3-bg); color: var(--s3); }
+.slot.v4 { background: var(--s4-bg); color: var(--s4); }
 
 @media (max-width: 520px) {
   .group { 

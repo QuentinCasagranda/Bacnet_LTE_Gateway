@@ -370,7 +370,9 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
 
     BAC_DEV *device = NULL;
     BASIC_BAC_OBJ obj;
+    BAC_SCHEDULE schedule;
     uint32_t object_count = 0;
+    uint32_t schedule_count = 0;
     size_t json_size = 0;
     size_t offset = 0;
 
@@ -399,15 +401,16 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
         return 0;
 	}
     
-    object_count = get_object_count(device);
-    LOG_INF("object_count: %u", object_count);
-    
-      
-    // '[' + ']' + '\0' 
+    object_count = MIN(get_object_count(device), MAX_OBJECTS);
+    schedule_count = MIN(get_schedule_count(device), MAX_SCHEDULES);
+    LOG_INF("object_count: %u, schedule_count: %u", object_count, schedule_count);
+
+
+    // '[' + ']' + '\0'
     json_size = 3;
 
     // Dynamically calculate the buffer size
-    for (uint32_t i = 0; i < object_count && i < MAX_OBJECTS; i++) {
+    for (uint32_t i = 0; i < object_count; i++) {
         copy_object_of_dev_by_index(device, i, &obj);
         json_size += snprintf(
             NULL,
@@ -416,6 +419,17 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
             (i == 0) ? "" : ",",
             bactext_object_type_name(obj.info.type),
             obj.info.instance);
+    }
+
+    /* Schedules are stored in a separate table: append them to the list */
+    for (uint32_t i = 0; i < schedule_count; i++) {
+        copy_schedule_of_dev_by_index(device, i, &schedule);
+        json_size += snprintf(
+            NULL,
+            0,
+            "%s{\"object_type\":\"schedule\",\"object_instance\":%u}",
+            (object_count + i == 0) ? "" : ",",
+            schedule.instance);
     }
 
     if (json_size != json_buf_size) {
@@ -452,7 +466,7 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
                     "[");
 
     //	write the devices infos in the buffer
-    for (uint32_t i = 0; i < object_count && i < MAX_OBJECTS; i++) {
+    for (uint32_t i = 0; i < object_count; i++) {
         copy_object_of_dev_by_index(device, i, &obj);
         offset += snprintf(
             json_buf + offset,
@@ -461,6 +475,16 @@ static int bacnet_get_objects_handler(struct http_client_ctx *client,
             (i == 0) ? "" : ",",
             bactext_object_type_name(obj.info.type),
             obj.info.instance);
+    }
+
+    for (uint32_t i = 0; i < schedule_count; i++) {
+        copy_schedule_of_dev_by_index(device, i, &schedule);
+        offset += snprintf(
+            json_buf + offset,
+            json_size - offset,
+            "%s{\"object_type\":\"schedule\",\"object_instance\":%u}",
+            (object_count + i == 0) ? "" : ",",
+            schedule.instance);
     }
 
     offset += snprintf(json_buf + offset,
