@@ -20,11 +20,12 @@
 #include "bacnet/bactext.h"
 
 #include "network/http_server.h"
+#include "network/wifi.h"
 #include "bacnet/bacnet_discovery.h"
 #include "bacnet/bacnet_client.h"
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(http_server, LOG_LEVEL_DBG);
+LOG_MODULE_REGISTER(http_server, CONFIG_NET_HTTP_SERVER_LOG_LEVEL);
 
 char *json_buf = NULL;   
 size_t json_buf_size = 0;
@@ -1204,12 +1205,54 @@ HTTP_RESOURCE_DEFINE(bacnet_write_object_property_resource, http_service, "/bacn
 
 
 
-int web_server_start(void)
+static int web_server_start(void)
 {
 	return http_server_start();
 }
 
-int web_server_stop(void)
+static int web_server_stop(void)
 {
 	return http_server_stop();
+}
+
+void http_server_task (void *p1, void *p2, void *p3){
+    ARG_UNUSED(p1);
+    ARG_UNUSED(p2);
+    ARG_UNUSED(p3);
+    bool server_status = 0, old_server_status = 0; // 1 = server running, 0 = server stopped
+    int ret;
+ 
+    while (true){
+        k_sleep(K_SECONDS(1));
+        //   Check network status
+        if (wifi_connected)
+        {
+            server_status = 1;
+        }else
+        {
+            server_status = 0;
+        }
+        
+        // Start or Stop the http server folowing the network status
+        if (server_status != old_server_status)
+        {
+            old_server_status = server_status;
+            if(!server_status)
+            {
+                ret = web_server_stop();
+                LOG_INF("Web server stoped, error %d", ret);
+                if (ret < 0){
+                    LOG_ERR("Failed to stop web server, error %d", ret);
+                }
+            }else
+            {
+                ret = web_server_start();
+                LOG_INF("Web server started, error %d", ret);
+                if (ret < 0){
+                    LOG_ERR("Failed to start web server, error %d", ret);
+                }
+            }   
+        }
+
+    }
 }

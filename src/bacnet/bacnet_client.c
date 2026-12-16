@@ -30,7 +30,7 @@
 #include "bacnet/bacnet_client.h"
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(bacnet_client);
+LOG_MODULE_REGISTER(bacnet_client, CONFIG_BACNETSTACK_LOG_LEVEL);
 
 // ========== WORK AND QUEUES ==========
 K_MSGQ_DEFINE(write_q, sizeof(struct write_pv_req), 8, 4);

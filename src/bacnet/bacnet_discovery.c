@@ -17,7 +17,7 @@
 #include "bacnet/bacnet_discovery.h"
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(bacnet_discovery);
+LOG_MODULE_REGISTER(bacnet_discovery, CONFIG_BACNETSTACK_LOG_LEVEL);
 
 // ========== DEVICE AND OBJECT STORAGE ========== 
 static BAC_DEV devices[MAX_DEVICES] EXT_RAM_BSS;

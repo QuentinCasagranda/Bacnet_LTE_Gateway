@@ -10,5 +10,4 @@
 
 void bacnet_server_thread_fn (void *p1, void *p2, void *p3);
 void bacnet_device_thread_fn (void *p1, void *p2, void *p3);
-void http_thread_fn(void *p1, void *p2, void *p3);
 #endif

@@ -1,7 +1,6 @@
 #ifndef _HTTP_SERVER_H_
 #define _HTTP_SERVER_H_
 
-int web_server_start(void);
-int web_server_stop(void);
+void http_server_task (void *p1, void *p2, void *p3);
 
 #endif
