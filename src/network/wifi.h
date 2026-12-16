@@ -102,5 +102,15 @@ void wifi_scan_list_print(void);
  */
 void wifi_scan_list_clear(void);
 
+/**
+ * @brief Start DHCP server for the Wi-Fi hotspot
+ *
+ * Configures a static IPv4 address on the AP interface
+ * and starts the DHCPv4 server.
+ *
+ * @return 0 on success, negative error code otherwise
+ */
+int wifi_dhcp_start(void);
+
 void wifi_task(void *p1, void *p2, void *p3);
 #endif

@@ -5,6 +5,9 @@
 #include "zephyr/net/wifi.h"
 #include <string.h>
 #include <zephyr/sys/slist.h>
+#include <zephyr/net/dhcpv4_server.h>
+#include <zephyr/net/net_ip.h>
+#include <zephyr/net/net_if.h>
 
 #define WIFI_CONNECT_TIMEOUT 20
 #define WIFI_MAX_RETRY_DELAY 60
@@ -222,7 +225,7 @@ int wifi_hotspot_enable(void)
 {
     // Access point definition
     static const uint8_t ap_ssid[] = "Gateway_IoT_HotSpot";
-    static const uint8_t ap_psk[] = "esp32s3";
+    static const uint8_t ap_psk[] = "esp32s3esp32s3";
 
     // Hotspot setting struct
     struct wifi_connect_req_params ap_config = {0};
@@ -237,7 +240,7 @@ int wifi_hotspot_enable(void)
 
     // Channel and band configuration
     ap_config.band = WIFI_FREQ_BAND_2_4_GHZ;
-    ap_config.channel = WIFI_CHANNEL_ANY;
+    ap_config.channel = 6;
 
 	// Get STA interface in AP-STA mode
     sta_iface = net_if_get_wifi_sta();
@@ -256,8 +259,7 @@ int wifi_hotspot_enable(void)
         return ret;
     }
 
-    LOG_INF("Hotspot activation requested");
-
+    LOG_INF("Access point enabled");
     return 0;
 }
 
@@ -434,6 +436,63 @@ void wifi_scan_list_clear(void)
     LOG_INF("Wi-Fi list cleared");
 }
 
+// Start dhcp server for esp32
+int wifi_dhcp_start(void)
+{
+    LOG_INF("Starting DHCP server...");
+    LOG_INF("AP interface: %p", sta_iface);
+    // Check Wi-Fi interface
+    if (sta_iface == NULL)
+    {
+        LOG_ERR("Wi-Fi interface not initialized");
+        return -EINVAL;
+    }
+
+    // Define ESP32 IP address
+    struct net_in_addr ip_addr;
+    net_addr_pton(NET_AF_INET, "192.168.4.1", &ip_addr);
+
+    // Define network mask
+    struct net_in_addr netmask;
+    net_addr_pton(NET_AF_INET, "255.255.255.0", &netmask);
+
+    // Define first IP address distributed by DHCP
+    struct net_in_addr dhcp_start_addr;
+    net_addr_pton(NET_AF_INET, "192.168.4.2", &dhcp_start_addr);
+
+    // Add static IP address to Wi-Fi interface
+    struct net_if_addr *addr = net_if_ipv4_addr_add(
+        sta_iface, &ip_addr, NET_ADDR_MANUAL, 0);
+
+    if (addr == NULL)
+    {
+        LOG_ERR("Failed to configure Wi-Fi IP address");
+        return -EINVAL;
+    }
+
+    // Configure network mask
+    if (!net_if_ipv4_set_netmask_by_addr(sta_iface, &ip_addr, &netmask))
+    {
+        LOG_ERR("Failed to configure network mask");
+        return -EINVAL;
+    }
+
+    // Start DHCP server
+    int ret = net_dhcpv4_server_start(sta_iface, &dhcp_start_addr);
+    LOG_INF("DHCP start return: %d", ret);
+    if (ret)
+    {
+        LOG_ERR("DHCP server start failed: %d", ret);
+    }
+    else
+    {
+        LOG_INF("DHCP server started");
+    }
+
+    // Return result
+    return ret;
+}
+
 // task wifi just to check if wifi function work
 void wifi_task(void *p1, void *p2, void *p3)
 {
@@ -451,11 +510,16 @@ void wifi_task(void *p1, void *p2, void *p3)
     {
         LOG_ERR("WiFi initialization failed");
     }
-    wifi_scan_start();
+
+    /*wifi_scan_start();
     k_sleep(K_SECONDS(10));
     wifi_scan_list_print();
     k_sleep(K_SECONDS(10));
-    wifi_scan_list_clear();
+    wifi_scan_list_clear();*/
+    ret = wifi_hotspot_enable();
+    if (ret == 0) {
+	    wifi_dhcp_start();
+    }
 
     while (1)
     {
