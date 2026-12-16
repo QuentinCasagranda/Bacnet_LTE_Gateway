@@ -10,7 +10,13 @@ project(Gateway_bacnet)
 option(INCLUDE_HTML_CONTENT "Include the HTML content" ON)
 
 FILE(GLOB_RECURSE app_sources src/*.c)
-target_sources(app PRIVATE ${app_sources})
+
+#----------
+target_sources(app PRIVATE ${app_sources}) 
+
+zephyr_ld_options(-Wl,--wrap=Device_Create_Object)
+zephyr_ld_options(-Wl,--wrap=Device_Delete_Object)
+#-------
 
 
 # ---------------------- ADD  ----------------------

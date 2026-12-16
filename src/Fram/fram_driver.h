@@ -25,7 +25,7 @@
  * ============================================================ */
 
 #define FRAM_STATE_MAGIC      0x42414331U /* "BAC1" */
-#define FRAM_STATE_VERSION    3U          /* Version 3 : quotas a 20 par type */
+#define FRAM_STATE_VERSION    4U          /* Version 4 :instances d'objets persistes*/
 
 #define FRAM_MAX_BO           20U
 #define FRAM_MAX_BI           20U
@@ -58,6 +58,16 @@ typedef struct {
     float           ao_present_value[FRAM_MAX_AO];
 
     fram_calendar_t calendars[FRAM_CALENDAR_COUNT];
+    /* v4 : objets BACnet crees (slot -> instance) */
+    bool            bo_used[FRAM_MAX_BO];
+    uint32_t        bo_instance[FRAM_MAX_BO];
+    bool            bi_used[FRAM_MAX_BI];
+    uint32_t        bi_instance[FRAM_MAX_BI];
+    bool            ao_used[FRAM_MAX_AO];
+    uint32_t        ao_instance[FRAM_MAX_AO];
+    bool            cal_used[FRAM_CALENDAR_COUNT];      /* slots Schedule */
+    uint32_t        cal_instance[FRAM_CALENDAR_COUNT];
+    
 } __attribute__((packed)) fram_state_t;
 
 /* ============================================================
