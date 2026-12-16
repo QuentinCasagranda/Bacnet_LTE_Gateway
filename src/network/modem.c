@@ -342,38 +342,6 @@ int modem_get_ip(char *ip, size_t size)
     return ret;
 }
 
-// Ask the modem to not require authentication for the profile
-void modem_set_no_auth(int cid)
-{
-    // Private(s) variables declaration
-    char command[32] = {0};
-    char response[128] = {0};
-    int len = 0;
-
-    // Build the command, example: AT+CGAUTH=1,0
-    snprintf(command, sizeof(command), "AT+CGAUTH=%d,0", cid);
-
-    // Empty the UART
-    modem_flush();
-
-    // Send the command
-    modem_send_at(command);
-    k_msleep(500);
-
-    // Get the response
-    len = modem_read_response(response, sizeof(response));
-
-    if (len > 0 && strstr(response, "OK") != NULL)
-    {
-        LOG_INF("Authentication disabled on cid %d", cid);
-    }
-    else
-    {
-        LOG_ERR("AT+CGAUTH failed: %s", response);
-    }
-}
-
-
 // Ask the modem to switch to data mode (PPP)
 int modem_start_ppp(void)
 {

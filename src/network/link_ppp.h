@@ -40,4 +40,7 @@ int ppp_link_stop(void);
  */
 void ppp_link_print_ip(void);
 
+
+void ppp_task(void *p1, void *p2, void *p3);
+
 #endif /* LINK_PPP_H */

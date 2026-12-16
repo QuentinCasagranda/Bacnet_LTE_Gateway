@@ -109,5 +109,4 @@ int modem_get_ip(char *ip, size_t size);
  */
 int modem_start_ppp(void);
 
-void modem_set_no_auth(int cid);
 #endif
