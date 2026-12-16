@@ -10,7 +10,7 @@
  *
  * @return 0 on success, negative error code otherwise.
  */
-int wifi_init(void);
+int wifi_init(const uint8_t *ssid, const uint8_t *psk);
 
 /**
  * @brief Disconnect the ESP32 from the current Wi-Fi network.

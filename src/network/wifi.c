@@ -3,7 +3,7 @@
 #include <zephyr/net/wifi_mgmt.h>
 #include "network/wifi.h"
 #include "zephyr/net/wifi.h"
-#include "zephyr/sys/util_macro.h"
+#include <string.h>
 
 #define WIFI_CONNECT_TIMEOUT 20
 #define WIFI_MAX_RETRY_DELAY 60
@@ -100,16 +100,9 @@ int wifi_connect(void)
 }
 
 // Wifi initialization function
-int wifi_init(void)
+int wifi_init(const uint8_t *ssid, const uint8_t *psk)
 {
     wifi_connected = false;
-
-    // Initialize callback
-    net_mgmt_init_event_callback(&cb,
-                                 wifi_event_handler,
-                                 NET_EVENT_WIFI_MASK);
-
-    net_mgmt_add_event_callback(&cb);
 
     // Get STA interface
     sta_iface = net_if_get_wifi_sta();
@@ -120,12 +113,19 @@ int wifi_init(void)
         return -EIO;
     }
 
-    // Configure WiFi
-    sta_config.ssid = (const uint8_t *)CONFIG_WIFI_SAMPLE_SSID;
-    sta_config.ssid_length = sizeof(CONFIG_WIFI_SAMPLE_SSID) - 1;
+    // Initialize callback
+    net_mgmt_init_event_callback(&cb,
+                                 wifi_event_handler,
+                                 NET_EVENT_WIFI_MASK);
 
-    sta_config.psk = (const uint8_t *)CONFIG_WIFI_SAMPLE_PSK;
-    sta_config.psk_length = sizeof(CONFIG_WIFI_SAMPLE_PSK) - 1;
+    net_mgmt_add_event_callback(&cb);
+
+    // Configure WiFi
+    sta_config.ssid = ssid;
+    sta_config.ssid_length = strlen((const char *)ssid);
+
+    sta_config.psk = psk;
+    sta_config.psk_length = strlen((const char *)psk);
 
     sta_config.security = WIFI_SECURITY_TYPE_PSK;
     sta_config.channel = WIFI_CHANNEL_ANY;
@@ -299,14 +299,14 @@ void wifi_task(void *p1, void *p2, void *p3)
     int retry_delay = 0;
 
     // Initialize WiFi
-    ret = wifi_init();
+    ret = wifi_init(CONFIG_WIFI_SAMPLE_SSID, CONFIG_WIFI_SAMPLE_PSK);
 
     if (ret)
     {
         LOG_ERR("WiFi initialization failed");
     }
 
- while (1)
+    while (1)
     {
         // Clear previous semaphore signal
         k_sem_reset(&wifi_res_sem);
