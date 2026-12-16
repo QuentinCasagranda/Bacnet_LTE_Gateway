@@ -242,7 +242,7 @@ static struct http_resource_detail_dynamic led_resource_detail = {
 	.user_data = NULL,
 };
 
-static int bacnet_handler(struct http_client_ctx *client,
+static int bacnet_get_network_devices_handler(struct http_client_ctx *client,
                           enum http_transaction_status status,
                           const struct http_request_ctx *request_ctx,
                           struct http_response_ctx *response_ctx,
@@ -353,12 +353,12 @@ static int bacnet_handler(struct http_client_ctx *client,
     return 0;
 }
 
-static struct http_resource_detail_dynamic bacnet_resource_detail = {
+static struct http_resource_detail_dynamic bacnet_get_network_devices_resource_detail = {
 	.common = {
 			.type = HTTP_RESOURCE_TYPE_DYNAMIC,
 			.bitmask_of_supported_http_methods = BIT(HTTP_GET),
 		},
-	.cb = bacnet_handler,
+	.cb = bacnet_get_network_devices_handler,
 	.user_data = NULL,
 };
 
@@ -1189,19 +1189,19 @@ HTTP_RESOURCE_DEFINE(uptime_resource, http_service, "/uptime", &uptime_resource_
 
 HTTP_RESOURCE_DEFINE(led_resource, http_service, "/led", &led_resource_detail);
 
-HTTP_RESOURCE_DEFINE(bacnet_resource, http_service, "/bacnet", &bacnet_resource_detail);
+HTTP_RESOURCE_DEFINE(bacnet_get_network_devices_resource, http_service, "/bacnet/network/devices", &bacnet_get_network_devices_resource_detail);
 
-HTTP_RESOURCE_DEFINE(post_bacnet_read_objects_resource, http_service, "/bacnet/read", &post_bacnet_read_objects_resource_detail);
+HTTP_RESOURCE_DEFINE(post_bacnet_read_objects_resource, http_service, "/bacnet/network/objects/read", &post_bacnet_read_objects_resource_detail);
 
-HTTP_RESOURCE_DEFINE(bacnet_get_objects_resource, http_service, "/bacnet/objects", &bacnet_get_objects_resource_detail);
+HTTP_RESOURCE_DEFINE(bacnet_get_objects_resource, http_service, "/bacnet/network/objects", &bacnet_get_objects_resource_detail);
 
-HTTP_RESOURCE_DEFINE(bacnet_get_object_property_resource, http_service, "/bacnet/object/property", &bacnet_get_object_property_resource_detail);
+HTTP_RESOURCE_DEFINE(bacnet_get_object_property_resource, http_service, "/bacnet/network/object/property", &bacnet_get_object_property_resource_detail);
 
-HTTP_RESOURCE_DEFINE(bacnet_get_schedule_property_resource, http_service, "/bacnet/object/schedule", &bacnet_get_schedule_property_resource_detail);
+HTTP_RESOURCE_DEFINE(bacnet_get_schedule_property_resource, http_service, "/bacnet/network/object/schedule", &bacnet_get_schedule_property_resource_detail);
 
 HTTP_RESOURCE_DEFINE(bacnet_whois_resource, http_service, "/bacnet/whois", &bacnet_whois_detail);
 
-HTTP_RESOURCE_DEFINE(bacnet_write_object_property_resource, http_service, "/bacnet/object/write", &bacnet_write_object_property_resource_detail);
+HTTP_RESOURCE_DEFINE(bacnet_write_object_property_resource, http_service, "/bacnet/network/object/write", &bacnet_write_object_property_resource_detail);
 
 
 

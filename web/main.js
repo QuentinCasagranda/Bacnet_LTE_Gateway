@@ -44,7 +44,7 @@ async function fetchProperty(deviceId, type, instance, chip) {
 	chip.textContent = `${instance} · …`;
 	try {
 		const params = new URLSearchParams({ device_id: deviceId, object_type: type, object_instance: instance });
-		const prop = await (await api(`/bacnet/object/property?${params}`)).json();
+		const prop = await (await api(`/bacnet/network/object/property?${params}`)).json();
 		propertyCache.set(key, prop);
 		showProperty(chip, instance, prop);
 	} catch (e) {
@@ -114,7 +114,7 @@ function openEditor(group, deviceId, type, instance, chip) {
 		status.className = "status";
 		status.textContent = "Envoi…";
 		try {
-			await api("/bacnet/object/write", {
+			await api("/bacnet/network/object/write", {
 				method: "POST",
 				body: JSON.stringify({
 					device_id: deviceId, object_type: type, object_instance: instance,
@@ -147,7 +147,7 @@ function errorText(message) {
  * on relance une lecture puis on interroge la valeur jusqu'à la voir changer. */
 async function confirmWrite(deviceId, type, instance, chip, written, status) {
 	const expected = type.startsWith("binary") ? (written === "active" ? 1 : 0) : Number(written);
-	try { await api("/bacnet/read", { method: "POST", body: JSON.stringify({ device_id: deviceId }) }); }
+	try { await api("/bacnet/network/objects/read", { method: "POST", body: JSON.stringify({ device_id: deviceId }) }); }
 	catch (e) { console.error(e.message); }   // si une lecture est déjà en cours, elle suffit
 
 	for (let attempt = 0; attempt < 8; attempt++) {
@@ -310,7 +310,7 @@ async function openSchedule(group, deviceId, instance, chip) {
 
 	try {
 		const params = new URLSearchParams({ device_id: deviceId, object_instance: instance });
-		const schedule = await (await api(`/bacnet/object/schedule?${params}`)).json();
+		const schedule = await (await api(`/bacnet/network/object/schedule?${params}`)).json();
 		if (schedule.name) {
 			scheduleNames.set(`${deviceId}/${instance}`, schedule.name);
 			title.textContent = `schedule ${instance} · ${schedule.name}`;
@@ -360,13 +360,13 @@ function renderObjects(body, objects, deviceId) {
 /* Le serveur lit les objets en tâche de fond : on interroge jusqu'à avoir une liste */
 async function loadObjects(deviceId, body) {
 	body.replaceChildren(el("div", { className: "status" }, "Lecture des objets…"));
-	try { await api("/bacnet/read", { method: "POST", body: JSON.stringify({ device_id: deviceId }) }); }
+	try { await api("/bacnet/network/objects/read", { method: "POST", body: JSON.stringify({ device_id: deviceId }) }); }
 	catch (e) { console.error(e.message); }
 
 	for (let attempt = 0; attempt < 10; attempt++) {
 		await new Promise(r => setTimeout(r, 1000));
 		try {
-			const objects = await (await api(`/bacnet/objects?device_id=${deviceId}`)).json();
+			const objects = await (await api(`/bacnet/network/objects?device_id=${deviceId}`)).json();
 			if (objects.length) {
 				objectsCache.set(deviceId, objects);
 				renderObjects(body, objects, deviceId);
@@ -421,7 +421,7 @@ function renderDevices() {
 
 async function fetchBacnetDevices() {
 	try {
-		devicesCache = await (await api("/bacnet")).json();
+		devicesCache = await (await api("/bacnet/network/devices")).json();
 		/* Pas de re-rendu pendant une saisie ou un planning ouvert : il les effacerait */
 		if (!document.querySelector(".editor, .schedule-view")) renderDevices();
 	} catch (e) { console.error(e.message); }
