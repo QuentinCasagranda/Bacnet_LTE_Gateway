@@ -4,6 +4,7 @@
 #include "network/wifi.h"
 #include "zephyr/net/wifi.h"
 #include <string.h>
+#include <zephyr/sys/slist.h>
 
 #define WIFI_CONNECT_TIMEOUT 20
 #define WIFI_MAX_RETRY_DELAY 60
@@ -17,21 +18,69 @@ LOG_MODULE_REGISTER(WIFI);
      NET_EVENT_WIFI_DISCONNECT_RESULT | \
      NET_EVENT_WIFI_SCAN_RESULT)
 
+// Definition of wifi network struct
+struct wifi_network {
+    sys_snode_t node;
 
+    char ssid[33];
+    int rssi;
+    int channel;
+    int security;
+};
+
+// Global variables
 static struct net_if *sta_iface;
-
 static struct wifi_connect_req_params sta_config;
-
 static struct net_mgmt_event_callback cb;
-
-K_SEM_DEFINE(wifi_res_sem, 0, 1);
+static sys_slist_t wifi_list;
 bool wifi_connected = false;
+
+// Semaphore definition
+K_SEM_DEFINE(wifi_res_sem, 0, 1);
 
 /* Check necessary definitions */
 
 BUILD_ASSERT(sizeof(CONFIG_WIFI_SAMPLE_SSID) > 1,
 	     "CONFIG_WIFI_SAMPLE_SSID is empty. Please set it in conf file.");
 
+static int wifi_scan_list_add(const struct wifi_scan_result *scan_res)
+{
+    struct wifi_network *network;
+
+    // Allocate memory for the new network
+    network = k_malloc(sizeof(struct wifi_network));
+
+    if (network == NULL)
+    {
+        LOG_ERR("Unable to allocate memory for WiFi network");
+        return -ENOMEM;
+    }
+
+    // Copy SSID
+    size_t ssid_len = scan_res->ssid_length;
+
+    if (ssid_len >= sizeof(network->ssid))
+    {
+        ssid_len = sizeof(network->ssid) - 1;
+    }
+
+    memcpy(network->ssid, scan_res->ssid, ssid_len);
+    network->ssid[ssid_len] = '\0';
+
+    // Copy network information
+    network->rssi = scan_res->rssi;
+    network->channel = scan_res->channel;
+    network->security = scan_res->security;
+
+    // Add network to the list
+    sys_slist_append(&wifi_list, &network->node);
+
+    LOG_INF("Network added: %s | RSSI: %d",
+            network->ssid,
+            network->rssi);
+
+    return 0;
+}
 
 static void wifi_event_handler(struct net_mgmt_event_callback *cb, uint64_t mgmt_event,
 			       struct net_if *iface)
@@ -71,10 +120,8 @@ static void wifi_event_handler(struct net_mgmt_event_callback *cb, uint64_t mgmt
             break;
 
         case NET_EVENT_WIFI_SCAN_RESULT:
-            const struct wifi_scan_result *scan_res = (const struct wifi_scan_result *) cb -> info ;
-
-            LOG_INF("ssid : %s | rssi : %i | band : %i | security : %s", scan_res->ssid, scan_res->rssi, scan_res->band, wifi_security_txt(scan_res->security));
-
+            const struct wifi_scan_result *scan_res = (const struct wifi_scan_result *)cb->info;
+            wifi_scan_list_add(scan_res);
             break;
 
         default:
@@ -102,7 +149,11 @@ int wifi_connect(void)
 // Wifi initialization function
 int wifi_init(const uint8_t *ssid, const uint8_t *psk)
 {
+    // Set the wifi connection to false
     wifi_connected = false;
+
+    // Init the wifi scan list
+    sys_slist_init(&wifi_list);
 
     // Get STA interface
     sta_iface = net_if_get_wifi_sta();
@@ -145,28 +196,33 @@ bool wifi_connection_status(void)
 // Wifi disconnection function
 int wifi_disconnection(void)
 {
+    // Request the disconnection
     int ret = net_mgmt(NET_REQUEST_WIFI_DISCONNECT,
                    sta_iface,
                    NULL,
                    0);
 
-    if (ret) {
-        LOG_ERR("WiFi disconnection failed: %d", ret);
-        return ret;
+    // Ensure wifi is successfully disconnected
+    if (ret)
+	{
+        // Log error
+	    LOG_ERR("WiFi disconnection failed: %d", ret);
     }
-
-	wifi_connected = false;
-    LOG_INF("WiFi disconnected");
-
-    return 0;
+    else
+	{
+        // Wifi disconnect
+        wifi_connected = false;
+        LOG_INF("WiFi disconnected");
+    }
+    return ret;
 }
 
 // Create a hotspot wifi on esp32
 int wifi_hotspot_enable(void)
 {
     // Access point definition
-    static const uint8_t ap_ssid[] = "Gateway_IoT_BANKSSSSSS";
-    static const uint8_t ap_psk[] = "mathistropfor";
+    static const uint8_t ap_ssid[] = "Gateway_IoT_HotSpot";
+    static const uint8_t ap_psk[] = "esp32s3";
 
     // Hotspot setting struct
     struct wifi_connect_req_params ap_config = {0};
@@ -208,84 +264,174 @@ int wifi_hotspot_enable(void)
 // Function to disable hotspot wifi
 int wifi_hotspot_disable(void)
 {
+    // Request to remove the access point
     int ret = net_mgmt(NET_REQUEST_WIFI_AP_DISABLE,
                    sta_iface,
                    NULL,
                    0);
 
-    if (ret) {
-        LOG_ERR("Hotspot disable failed: %d", ret);
-        return ret;
+    if (ret)
+	{
+        // Log error
+	    LOG_ERR("Hotspot disable failed: %d", ret);
+    }
+    else
+	{
+        // Log the result
+        LOG_INF("Hotspot disabled");
     }
 
-    LOG_INF("Hotspot disabled");
-
-    return 0;
+    // Return the request result
+    return ret;
 }
-
 
 // function to set the power mode 0 for power saving mode and 1 to normal power mode
 int wifi_set_power_mode(bool i_power_mode)
 {
-    // private params declaration
+    // Private params declaration
     struct wifi_ps_params ps_params = {0};
 
     // Check if the normal power mode is requested
     if (i_power_mode)
-	{
-	    // set the parameter to power saving disable
+    {
+        // Disable power saving mode
         ps_params.enabled = WIFI_PS_DISABLED;
     }
-
     else
-	{
-	    // set the parameter to power saving enable
+    {
+        // Enable power saving mode
         ps_params.enabled = WIFI_PS_ENABLED;
     }
 
+    // Request to change Wi-Fi power mode
     int ret = net_mgmt(NET_REQUEST_WIFI_PS,
                        sta_iface,
                        &ps_params,
                        sizeof(ps_params));
 
-    if (ret) {
+    if (ret)
+    {
+        // Log error
         LOG_ERR("Can't change current mode: %d", ret);
-        return ret;
+    }
+    else
+    {
+        // Log the result
+        LOG_INF("Wi-Fi power mode successfully changed to: %s",
+                i_power_mode ? "NORMAL" : "POWER SAVING");
     }
 
-    LOG_INF("Wi-Fi power mode successfully changed to: %s",
-            i_power_mode ? "NORMAL" : "POWER SAVING");
-
-    return 0;
+    // Return the request result
+    return ret;
 }
 
-// Print ip adress
-int wifi_print_ip(void)
+// Function to start Wi-Fi scan
+int wifi_scan_start(void)
 {
+    // Check if Wi-Fi interface is initialized
     if (!sta_iface)
     {
         LOG_ERR("Wi-Fi interface not initialized");
         return -EIO;
     }
 
+    // Clear previous scan results
+    wifi_scan_list_clear();
+
+    // Request Wi-Fi scan
+    int ret = net_mgmt(NET_REQUEST_WIFI_SCAN,
+                       sta_iface,
+                       NULL,
+                       0);
+
+    if (ret)
+    {
+        // Log error
+        LOG_ERR("Wi-Fi scan failed: %d", ret);
+    }
+    else
+    {
+        // Log the result
+        LOG_INF("Wi-Fi scan started");
+    }
+
+    // Return the request result
+    return ret;
+}
+
+// Function to print the Wi-Fi IP address
+int wifi_print_ip(void)
+{
+    // Check if the Wi-Fi interface is initialized
+    if (!sta_iface)
+    {
+        LOG_ERR("Wi-Fi interface not initialized");
+        return -EIO;
+    }
+
+    // Get IPv4 configuration
     struct net_if_ipv4 *ipv4 = sta_iface->config.ip.ipv4;
 
+    // Check if an IP address is assigned
     if (!ipv4 || !ipv4->unicast[0].ipv4.address.in_addr.s_addr)
     {
         LOG_WRN("No IPv4 address assigned");
         return -ENOENT;
     }
 
+    // Private buffer declaration
     char ip_addr[NET_IPV4_ADDR_LEN];
 
+    // Convert IP address to string
     net_addr_ntop(AF_INET,
                   &ipv4->unicast[0].ipv4.address.in_addr,
                   ip_addr,
                   sizeof(ip_addr));
 
+    // Log the result
     LOG_INF("Wi-Fi IP address: %s", ip_addr);
 
+    // Return success
     return 0;
+}
+
+// Function to print all Wi-Fi networks
+void wifi_scan_list_print(void)
+{
+    struct wifi_network *network;
+    sys_snode_t *node;
+
+    // Browse the Wi-Fi list
+    SYS_SLIST_FOR_EACH_NODE(&wifi_list, node)
+    {
+        // Get the Wi-Fi network structure
+        network = CONTAINER_OF(node, struct wifi_network, node);
+
+        // Print network information
+        LOG_INF("SSID: %s | RSSI: %d | Channel: %d",
+                network->ssid,
+                network->rssi,
+                network->channel);
+    }
+}
+
+// Function to clear all Wi-Fi networks
+void wifi_scan_list_clear(void)
+{
+    struct wifi_network *network;
+    sys_snode_t *node;
+
+    // Remove all networks from the list
+    while ((node = sys_slist_get(&wifi_list)) != NULL)
+    {
+        // Get the Wi-Fi network structure
+        network = CONTAINER_OF(node, struct wifi_network, node);
+
+        // Free allocated memory
+        k_free(network);
+    }
+
+    LOG_INF("Wi-Fi list cleared");
 }
 
 // task wifi just to check if wifi function work
@@ -305,6 +451,11 @@ void wifi_task(void *p1, void *p2, void *p3)
     {
         LOG_ERR("WiFi initialization failed");
     }
+    wifi_scan_start();
+    k_sleep(K_SECONDS(10));
+    wifi_scan_list_print();
+    k_sleep(K_SECONDS(10));
+    wifi_scan_list_clear();
 
     while (1)
     {

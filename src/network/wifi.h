@@ -74,11 +74,33 @@ int wifi_connect(void);
 bool wifi_connection_status(void);
 
 /**
+ * @brief Start a Wi-Fi network scan.
+ *
+ * @return 0 on success, negative error code otherwise.
+ */
+int wifi_scan_start(void);
+
+/**
  * @brief Print the current Wi-Fi IPv4 address.
  *
  * @return 0 on success, negative error code otherwise.
  */
 int wifi_print_ip(void);
+
+/**
+ * @brief Print all networks stored in the Wi-Fi scan list.
+ *
+ * Displays the SSID, RSSI, channel and security of each detected network.
+ */
+void wifi_scan_list_print(void);
+
+
+/**
+ * @brief Clear the Wi-Fi scan list.
+ *
+ * Removes all networks from the list and frees their allocated memory.
+ */
+void wifi_scan_list_clear(void);
 
 void wifi_task(void *p1, void *p2, void *p3);
 #endif
