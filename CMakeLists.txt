@@ -12,6 +12,9 @@ option(INCLUDE_HTML_CONTENT "Include the HTML content" ON)
 FILE(GLOB_RECURSE app_sources src/*.c)
 target_sources(app PRIVATE ${app_sources})
 
+# Interception des creations / suppressions d'objets (src/Fram/bacnet_object_hooks.c)
+zephyr_ld_options(-Wl,--wrap=Device_Create_Object)
+zephyr_ld_options(-Wl,--wrap=Device_Delete_Object)
 
 # ---------------------- ADD  ----------------------
 set(gen_dir ${ZEPHYR_BINARY_DIR}/include/generated/)

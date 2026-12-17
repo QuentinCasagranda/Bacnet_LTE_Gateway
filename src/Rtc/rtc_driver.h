@@ -63,6 +63,16 @@ int rtc_driver_sync_ntp(const char *server, uint32_t timeout_ms);
  */
 int rtc_driver_read_and_log(struct rtc_time *out_time);
 
+/** Callback appele apres chaque mise a l'heure reussie de la puce RTC. */
+typedef void (*rtc_driver_sync_cb_t)(void);
+
+/**
+ * @brief Enregistre un callback appele apres chaque rtc_set_time() reussi.
+ * @param cb Callback (NULL pour le desactiver). Il peut etre appele depuis
+ *           n'importe quel thread : il doit rester court et sans blocage.
+ */
+void rtc_driver_set_sync_callback(rtc_driver_sync_cb_t cb);
+
 #ifdef __cplusplus
 }
 #endif

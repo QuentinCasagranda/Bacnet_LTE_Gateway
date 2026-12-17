@@ -18,6 +18,9 @@
 #define BACNET_FRAM_MAX_AO        FRAM_MAX_AO
 #define BACNET_FRAM_MAX_CALENDAR  FRAM_CALENDAR_COUNT
 
+/* ============================================================
+ * TYPES ET STRUCTURES
+ * ============================================================ */
 typedef struct {
     uint8_t bo_count;
     uint8_t bi_count;
@@ -28,9 +31,18 @@ typedef struct {
 /* ============================================================
  * API SERVEUR BACNET + CREATION SYNCHRONE DANS LA FRAM
  * ============================================================ */
-
+/**
+ * @brief Initialise le serveur BACnet et la FRAM
+ * @return 0 si l'initialisation a reussi, -ENODEV si la FRAM est indisponible, -ENOMEM si la memoire est insuffisante
+ */
 int bacnet_server_init(void);
 
+/**
+ * @brief Determine si un objet BACnet existe dans la FRAM
+ * @param object_type Type d'objet
+ * @param instance Instance de l'objet
+ * @return true si l'objet existe, false sinon
+ */
 bool bacnet_server_can_create_object(BACNET_OBJECT_TYPE object_type);
 bool bacnet_server_object_exists(BACNET_OBJECT_TYPE object_type, uint32_t instance);
 void bacnet_server_get_fram_usage(bacnet_fram_usage_t *out_usage);
@@ -64,5 +76,15 @@ int bacnet_server_set_bi_value_and_save(uint8_t slot, bool value);
 
 int bacnet_server_set_ao_value_and_save(uint8_t slot, float value);
 
+//#----
+int bacnet_server_register_object(BACNET_OBJECT_TYPE object_type, uint32_t instance);
+int bacnet_server_unregister_object(BACNET_OBJECT_TYPE object_type, uint32_t instance);
+int bacnet_server_on_object_created(BACNET_OBJECT_TYPE object_type,
+                                    uint32_t instance, bool success);
+//#------
+
+void bacnet_server_restore_objects(void);
+int bacnet_server_get_saved_object(BACNET_OBJECT_TYPE object_type, uint8_t slot, uint32_t *instance);
+int bacnet_server_mark_restored(BACNET_OBJECT_TYPE object_type, uint8_t slot, uint32_t instance);
 
 #endif /* BACNET_SERVER_H_ */

@@ -11,7 +11,12 @@ LOG_MODULE_REGISTER(rtc_driver, LOG_LEVEL_INF);
 #define RTC_FRANCE_UTC_OFFSET_SEC ((time_t)RTC_FRANCE_UTC_OFFSET_HOURS * 3600)
 
 static const struct device *g_rtc_dev;
+static rtc_driver_sync_cb_t g_sync_cb;
 
+void rtc_driver_set_sync_callback(rtc_driver_sync_cb_t cb)
+{
+	g_sync_cb = cb;
+}
 static void tm_to_rtc_time(const struct tm *src_tm, struct rtc_time *out_rtc)
 {
 	memset(out_rtc, 0, sizeof(*out_rtc));
@@ -84,6 +89,9 @@ int rtc_driver_apply_timestamp(time_t unix_sec)
 	int err = rtc_set_time(g_rtc_dev, &rtc_local);
 	if (err == 0) {
 		LOG_INF("Heure locale envoyee a la puce RTC avec succes");
+		if (g_sync_cb != NULL) {
+			g_sync_cb();
+		}
 	} else {
 		LOG_ERR("Echec rtc_set_time (erreur %d)", err);
 	}
