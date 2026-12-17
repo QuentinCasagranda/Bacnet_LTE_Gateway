@@ -5,11 +5,17 @@
  * @date November 2024
  * @copyright SPDX-License-Identifier: Apache-2.0
  */
+
+
 #include <zephyr/kernel.h>
 #include <zephyr/random/random.h>
 #include <stdint.h>
 #include <stdlib.h>
-
+/*-----*/
+#include <zephyr/drivers/spi.h>
+#include "Fram/fram_driver.h"
+#include "Fram/bacnet_server.h"
+/* ----  */
 #include "main.h"
 #include "hardware/gpios.h"
 #include "bacnet/schedules_operations.h"
@@ -57,6 +63,10 @@ static const uint32_t Analog_Value_Instance = 0;
 static const uint32_t Binary_Value_Instance = 0;
 static const uint32_t Schedule_Instance = 0;
 
+/* --- FRAM SPI specification --- */
+static const struct spi_dt_spec fram_spi =
+    SPI_DT_SPEC_GET(DT_NODELABEL(fram), SPI_WORD_SET(8) | SPI_TRANSFER_MSB);
+/* --- */
 
 static void BACnet_Lighting_Device_Coldstart_Callback(void *context)
 {
@@ -138,6 +148,8 @@ static void BACnet_Device_Init_Handler(void *context)
     uint32_t object_instance = bo_0_api->get_bacid(bo_0);
     Schedule_link_to_object_property(Schedule_Instance, object_instance, OBJECT_BINARY_OUTPUT, PROP_PRESENT_VALUE);
 
+     /* recree les objets sauvegardes en FRAM, AVANT le rejeu des settings */
+    bacnet_server_restore_objects();
     /* restore any property values previously stored via WriteProperty */
     bacnet_settings_init();
     bacnet_settings_write_property_restore(&Settings_Restore_Callback, NULL);
@@ -180,6 +192,16 @@ int main(void)
     LOG_INF("BACnet Device: %s", Device_Name);
     LOG_INF("BACnet Stack Version " BACNET_VERSION_TEXT);
     LOG_INF("BACnet Stack Max APDU: %d", MAX_APDU);
+/* ----- FRAM SPI specification ----- */
+    int err = fram_app_init(fram_spi.bus, &fram_spi.config);
+    if (err < 0) {
+        LOG_ERR("FRAM init KO: %d", err);
+    }
+    err = bacnet_server_init();
+    if (err < 0) {
+      LOG_ERR("bacnet_server init KO: %d", err);
+    }
+/* ---- */
     bacnet_basic_init_callback_set(BACnet_Device_Init_Handler, NULL);
     bacnet_basic_task_callback_set(BACnet_Device_Task_Handler, NULL);
     bacnet_basic_init();

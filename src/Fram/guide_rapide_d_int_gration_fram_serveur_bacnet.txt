@@ -1,0 +1,199 @@
+================================================================================
+   INTEGRATION MODULE FRAM (MB85RS256A) & PERSISTANCE DES OBJETS BACNET (ZEPHYR)
+   Branche : dev_fram | Cible : ESP32-S3 | Projet : Bacnet_LTE_Gateway
+================================================================================
+
+0. PRINCIPE GENERAL
+--------------------------------------------------------------------------------
+Quand un client BACnet (ex. Yabe) cree ou supprime un objet, le module l'enregistre
+dans la FRAM. Au demarrage, les objets sauvegardes sont recrees dans la pile.
+
+Types suivis (20 objets max par type) :
+    Binary Output (BO), Binary Input (BI), Analog Output (AO), Schedule (SCH)
+Les autres types (Binary Value, Analog Value...) sont crees par la pile sans
+passer par la FRAM.
+
+Vocabulaire :
+- INSTANCE : numero de l'objet sur le reseau BACnet (ex. BINARY_OUTPUT:5).
+             Il est choisi par le client.
+- SLOT     : numero de case (0 a 19) occupee par l'objet dans les tableaux de la
+             FRAM. Il est choisi par le code (premier slot libre) et reste le meme
+             apres un redemarrage.
+
+Repartition de la persistance :
+- FRAM               : liste des objets existants (type, instance, slot).
+- bacnet_settings    : valeurs et proprietes ecrites par WriteProperty
+  (flash NVS)          (ex. Present_Value), rejouees au demarrage.
+
+
+1. FICHIERS LIVRES (DANS src/Fram/)
+--------------------------------------------------------------------------------
+- fram_driver.h / fram_driver.c :
+    Pilote SPI de la FRAM MB85RS256A (32 Ko). Gere la structure persistante
+    fram_state_t (version 4, 3168 octets) avec verification CRC16-CCITT.
+    Contient, par type, les tableaux used[] / instance[] (un par slot).
+
+- bacnet_server.h / bacnet_server.c :
+    Couche entre la pile BACnet et la FRAM : quotas, unicite des instances,
+    attribution des slots, sauvegarde synchrone (avec annulation si l'ecriture
+    SPI echoue), lecture des objets sauvegardes.
+
+- bacnet_object_hooks.c :
+    Intercepte Device_Create_Object() et Device_Delete_Object() de la pile
+    (option du linker --wrap), sans modifier le depot de la pile. Il refuse la
+    creation si le quota est atteint, enregistre l'objet cree en FRAM, et
+    contient bacnet_server_restore_objects() (recreation au demarrage).
+
+- dts/bindings/fujitsu,mb85rs256a.yaml (a la racine du projet) :
+    Binding Devicetree du noeud "fram" (voir etape 2.3).
+
+
+2. PREREQUIS CONFIGURATION
+--------------------------------------------------------------------------------
+Etape 2.1 - prj.conf :
+    CONFIG_SPI=y
+    CONFIG_GPIO=y
+    CONFIG_CRC=y
+    CONFIG_LOG=y
+    CONFIG_CBPRINTF_FP_SUPPORT=y
+    CONFIG_MAIN_STACK_SIZE=8192
+
+    Types d'objets BACnet crees dynamiquement (sinon CreateObject est refuse) :
+    CONFIG_BACNET_BASIC_OBJECT_BINARY_OUTPUT=y
+    CONFIG_BACNET_BASIC_OBJECT_BINARY_INPUT=y
+    CONFIG_BACNET_BASIC_OBJECT_ANALOG_OUTPUT=y
+    CONFIG_BACNET_BASIC_OBJECT_SCHEDULE=y
+
+    Pour la persistance des valeurs (deja present dans le projet) :
+    CONFIG_BACNETSTACK_BACNET_SETTINGS=y, CONFIG_NVS=y, CONFIG_SETTINGS=y,
+    CONFIG_SETTINGS_NVS=y
+
+Etape 2.2 - Overlay Devicetree : declarer la FRAM sur spi2 (broches par defaut
+            de la carte : MOSI=11, SCLK=12, MISO=13, CS=10).
+    &spi2 {
+        status = "okay";
+        cs-gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
+
+        fram: fram@0 {
+            compatible = "fujitsu,mb85rs256a";
+            reg = <0>;
+            spi-max-frequency = <4000000>;
+        };
+    };
+
+Etape 2.3 - Creer le binding : dts/bindings/fujitsu,mb85rs256a.yaml
+    (extension .yaml, a la racine du projet, a cote de CMakeLists.txt)
+    description: Fujitsu MB85RS256A SPI FRAM (driver applicatif fram_driver.c)
+    compatible: "fujitsu,mb85rs256a"
+    include: spi-device.yaml
+
+Etape 2.4 - CMakeLists.txt : compiler les sources (app_sources doit inclure
+            src/Fram/*.c) et activer l'interception :
+    target_sources(app PRIVATE ${app_sources})
+
+    # Interception des creations / suppressions d'objets (bacnet_object_hooks.c)
+    zephyr_ld_options(-Wl,--wrap=Device_Create_Object)
+    zephyr_ld_options(-Wl,--wrap=Device_Delete_Object)
+
+    ATTENTION : ne pas remplacer ${app_sources} par une liste partielle, sinon
+    d'autres fichiers du projet ne sont plus compiles (erreurs "undefined
+    reference" a l'edition de liens).
+
+
+3. INTEGRATION DANS main.c (ETAPE PAR ETAPE)
+--------------------------------------------------------------------------------
+Etape 3.1 - Inclure les en-tetes :
+    #include <zephyr/drivers/spi.h>
+    #include "Fram/fram_driver.h"
+    #include "Fram/bacnet_server.h"
+
+Etape 3.2 - Declarer la FRAM depuis le Devicetree :
+    static const struct spi_dt_spec fram_spi =
+        SPI_DT_SPEC_GET(DT_NODELABEL(fram), SPI_WORD_SET(8) | SPI_TRANSFER_MSB);
+
+Etape 3.3 - Initialiser la FRAM AVANT la pile BACnet, au debut de main() :
+    int err = fram_app_init(fram_spi.bus, &fram_spi.config);
+    if (err < 0) {
+        LOG_ERR("FRAM init KO: %d", err);
+    }
+    err = bacnet_server_init();
+    if (err < 0) {
+        LOG_ERR("bacnet_server init KO: %d", err);
+    }
+    bacnet_basic_init_callback_set(BACnet_Device_Init_Handler, NULL);
+    ...
+    bacnet_basic_init();
+
+Etape 3.4 - Recreer les objets sauvegardes dans BACnet_Device_Init_Handler(),
+            APRES la creation de vos objets par defaut et AVANT le rejeu des
+            settings :
+    bacnet_server_restore_objects();
+
+    /* restore any property values previously stored via WriteProperty */
+    bacnet_settings_init();
+
+    Ne pas appeler cette fonction dans main() avant bacnet_basic_init() : la pile
+    n'est pas encore initialisee et les objets ne peuvent pas etre crees.
+
+Etape 3.5 - Rien d'autre a coder pour la creation / suppression : les appels
+            CreateObject et DeleteObject des clients passent automatiquement par
+            bacnet_object_hooks.c.
+
+
+4. REGLES IMPORTANTES POUR EVITER LES BUGS
+--------------------------------------------------------------------------------
+- Ne jamais appeler bacnet_server_sync_and_save_fram() ou app_fram_save_state()
+  dans une boucle : sauvegarder uniquement sur creation, suppression ou changement
+  effectif.
+- Ne pas forcer de valeurs au demarrage apres fram_app_init() : l'etat restaure
+  serait ecrase.
+- Toute modification de la structure fram_state_t impose d'incrementer
+  FRAM_STATE_VERSION. Au demarrage suivant, la FRAM est reinitialisee avec un
+  avertissement ("Version structure FRAM invalide") et les objets crees par le
+  reseau sont perdus : il faut les recreer.
+- Les modules utilisent LOG_MODULE_REGISTER(fram_driver), (bacnet_server) et
+  (bacnet_hooks) : ne pas reutiliser ces noms.
+- Si bacnet_server_*_value_and_save() est appelee depuis plusieurs threads,
+  proteger fram_state_t et les ecritures SPI avec un k_mutex.
+- bacnet_sanitize_initial_values() (bacnet_object_hooks.c) est un contournement
+  d'un defaut de Yabe : Yabe envoie un index de tableau 0 sur Object_Name et
+  Description a la creation, ce que la pile refuse. Ne pas le supprimer.
+- Pour suivre un nouveau type d'objet, l'ajouter dans bacnet_fram_tracks_type()
+  (hooks), dans bacnet_find_free_slot_and_count(), bacnet_server_object_exists(),
+  bacnet_slot_set(), bacnet_find_slot_by_instance(), les accesseurs
+  get_saved_object / mark_restored, la table de bacnet_server_restore_objects(),
+  et dans fram_state_t (nouveaux tableaux used[] / instance[]).
+
+
+5. LIMITES CONNUES
+--------------------------------------------------------------------------------
+- Le nom saisi a la creation d'un objet n'est pas conserve : apres redemarrage,
+  l'objet reprend son nom par defaut (l'instance est conservee).
+- Le contenu d'un Schedule (Weekly_Schedule, cibles, etc.) n'est pas gere par la
+  FRAM : seule son existence est conservee. Le reste depend de bacnet_settings.
+- Les objets crees au demarrage par le code (ex. Schedule 0 dans main.c) ou par
+  les drivers CONFIG_CUSTOM_* ne passent pas par CreateObject : ils ne comptent
+  pas dans les quotas et ne sont pas sauvegardes en FRAM.
+- Les tableaux bo_/bi_/ao_present_value de fram_state_t ne sont plus utilises
+  (les valeurs reviennent par bacnet_settings) : conserves pour compatibilite.
+- Les champs calendars[], cal_used[], cal_instance[] et la constante
+  BACNET_FRAM_MAX_CALENDAR designent desormais les SCHEDULES (anciens noms).
+
+
+6. VALIDATION RAPIDE SUR CARTE
+--------------------------------------------------------------------------------
+1. Compiler (west build -p always) et flasher l'ESP32-S3.
+2. Au demarrage, verifier dans les logs serie :
+   - "Restauration etat FRAM OK" (ou initialisation par defaut + CRC16) ;
+   - "bacnet_server pret ... | objets sauvegardes : BO=x BI=x AO=x SCH=x".
+3. Dans Yabe (Create Object), creer un BINARY_OUTPUT avec instance 5 et un nom
+   non vide. Verifier dans les logs :
+   - "CreateObject: type=4 inst=5 ok=1"
+   - "FRAM WRITE OK" puis "Objet enregistre : type=4 inst=5 slot=0 (1/20)".
+4. Creer 21 objets du meme type : le 21e doit etre refuse (no-space-for-object).
+5. Appuyer sur reset. Verifier dans les logs :
+   - "Restaure : BO inst=5 slot=0" ;
+   - "Restauration objets FRAM : N OK, 0 echec(s)".
+   Dans Yabe, faire Send WhoIs (F2) : l'objet doit etre present.
+6. Supprimer l'objet depuis Yabe puis redemarrer : il ne doit pas revenir.
+================================================================================

@@ -1,0 +1,5 @@
+description: Fujitsu MB85RS256A SPI FRAM (driver applicatif fram_driver.c)
+
+compatible: "fujitsu,mb85rs256a"
+
+include: spi-device.yaml
