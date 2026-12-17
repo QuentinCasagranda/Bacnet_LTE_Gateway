@@ -41,6 +41,10 @@ int ppp_link_stop(void);
 void ppp_link_print_ip(void);
 
 
+// To wait for the ip
+extern struct k_sem ppp_ip_sem;
+void ppp_link_wait_for_ip(void);
+
 void ppp_task(void *p1, void *p2, void *p3);
 
 #endif /* LINK_PPP_H */

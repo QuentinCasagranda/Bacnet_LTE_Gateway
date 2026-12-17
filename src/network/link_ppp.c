@@ -12,6 +12,7 @@ LOG_MODULE_REGISTER(PPP_LINK, LOG_LEVEL_INF);
 
 static struct net_if *ppp_iface;
 static struct net_mgmt_event_callback ppp_event_cb;
+K_SEM_DEFINE(ppp_ip_sem, 0, 1);
 
 /* PPP network events */
 static void ppp_event_handler(struct net_mgmt_event_callback *cb,
@@ -35,6 +36,12 @@ static void ppp_event_handler(struct net_mgmt_event_callback *cb,
     default:
         break;
     }
+}
+
+// Function to wait for ip
+void ppp_link_wait_for_ip(void)
+{
+    k_sem_take(&ppp_ip_sem, K_FOREVER);
 }
 
 /* Initialize PPP interface and event monitoring */
@@ -175,10 +182,12 @@ void ppp_task(void *p1, void *p2, void *p3)
 
     k_sleep(K_SECONDS(35));
     ppp_link_print_ip();
+    k_sem_give(&ppp_ip_sem);
+
     k_sleep(K_SECONDS(5));
-    ppp_link_stop();
+    //ppp_link_stop();
     k_sleep(K_SECONDS(10));
-    modem_sim_state();
+    //modem_sim_state();
     while (1)
 	{
         k_sleep(K_SECONDS(5));
