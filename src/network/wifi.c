@@ -5,7 +5,7 @@
 #include "zephyr/net/wifi.h"
 #include "zephyr/sys/util_macro.h"
 
-LOG_MODULE_REGISTER(WIFI);
+LOG_MODULE_REGISTER(WIFI, CONFIG_WIFI_LOG_LEVEL);
 
 #define MACSTR "%02X:%02X:%02X:%02X:%02X:%02X"
 

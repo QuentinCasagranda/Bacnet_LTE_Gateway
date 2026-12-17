@@ -9,7 +9,7 @@
 
 static const struct device *modem_uart = DEVICE_DT_GET(MODEM_UART_NODE);
 
-LOG_MODULE_REGISTER(MODEM);
+LOG_MODULE_REGISTER(MODEM, CONFIG_MODEM_LOG_LEVEL);
 
 // Modem init function
 int modem_init(void)

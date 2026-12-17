@@ -14,7 +14,55 @@ config WIFI_SAMPLE_PSK
 	help
 	  WPA2 password used to connect to the target AP.
 	  For example: "PSK"
-	  
+
+config NTP_LOG_LEVEL
+	int "ntp log level"
+	default 2
+	help
+		Define the log level for the ntp module
+
+config THREAD_LOG_LEVEL
+	int "Thread log level"
+	default 2
+	help
+		Define the log level for the thread module
+
+config BACNET_DISCOVERY_LOG_LEVEL
+	int "Bacnet discovery log level"
+	default 2
+	help
+		Define the log level for the bacnet discovery module
+
+config FRAM_LOG_LEVEL
+	int "fram log level"
+	default 2
+	help
+		Define the log level for the fram module
+
+config ETHERNET_LOG_LEVEL
+	int "Ethernet log level"
+	default 2
+	help
+		Define the log level for the ethernet module
+
+config MODEM_LOG_LEVEL
+	int "4G modem log level"
+	default 2
+	help
+		Define the log level for the 4G modem module
+
+config WIFI_LOG_LEVEL
+	int "Wi-Fi log level"
+	default 2
+	help
+		Define the log level for the Wi-Fi module
+
+config RTC_LOG_LEVEL
+	int "RTC log level"
+	default 2
+	help
+		Define the log level for the RTC module
+
 config BACNET_DEVICE_ID
 	int "device id"
 	default 260126

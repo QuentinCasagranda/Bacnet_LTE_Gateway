@@ -23,6 +23,7 @@
 #include "network/wifi.h"
 #include "bacnet/bacnet_discovery.h"
 #include "bacnet/bacnet_client.h"
+#include "main.h"
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(http_server, CONFIG_NET_HTTP_SERVER_LOG_LEVEL);
@@ -75,13 +76,13 @@ static const struct json_obj_descr led_command_descr[] = {
 
 static const struct device *leds_dev = DEVICE_DT_GET_ANY(gpio_leds);
 
-static uint8_t index_html_gz[] = {
+static const uint8_t index_html_gz[] = {
 #include "index.html.gz.inc"
 };
 
-static uint8_t main_js_gz[] = {
+static const uint8_t main_js_gz[] = {
 #include "main.js.gz.inc"
-};
+} ;
 
 static struct http_resource_detail_static index_html_gz_resource_detail = {
 	.common = {

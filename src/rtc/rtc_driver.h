@@ -16,13 +16,9 @@ extern "C" {
 #define RTC_FRANCE_UTC_OFFSET_HOURS 1
 #endif
 
-#ifndef RTC_SNTP_SERVER
-#define RTC_SNTP_SERVER "pool.ntp.org"
-#endif
+#define RTC_MIN_VALID_YEAR 2024
+#define RTC_MAX_VALID_YEAR 2099
 
-#ifndef RTC_SNTP_TIMEOUT_MS
-#define RTC_SNTP_TIMEOUT_MS 5000U
-#endif
 
 /**
  * @brief Initialise l'accès au périphérique RTC (alias Devicetree rtc0).
@@ -35,6 +31,16 @@ int rtc_driver_init(void);
  * @brief Indique si le périphérique RTC est prêt à l'emploi.
  */
 bool rtc_driver_is_ready(void);
+
+/**
+ * @brief Vérifie que l'heure rtc passé en paramètre est cohérente
+ * 
+ * @param rtc_time Structure qui contient les informations de la rtc
+ * 
+ * @retval true si l'heure est cohérente
+ * @retval true si l'heure n'est pas cohérente
+ */
+bool rtc_time_is_valid(const struct rtc_time *t);
 
 /**
  * @brief Convertit un timestamp UNIX (secondes UTC) en heure locale France,
@@ -72,6 +78,9 @@ typedef void (*rtc_driver_sync_cb_t)(void);
  *           n'importe quel thread : il doit rester court et sans blocage.
  */
 void rtc_driver_set_sync_callback(rtc_driver_sync_cb_t cb);
+
+
+void rtc_sync_task(void *p1, void *p2, void *p3);
 
 #ifdef __cplusplus
 }

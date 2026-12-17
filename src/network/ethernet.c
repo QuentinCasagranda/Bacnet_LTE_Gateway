@@ -11,7 +11,7 @@
 #include <zephyr/sys/util.h>
 #include "network/ethernet.h"
 
-LOG_MODULE_REGISTER(ETHERNET);
+LOG_MODULE_REGISTER(ETHERNET, CONFIG_ETHERNET_LOG_LEVEL);
 
 #define ETH_DHCP_TIMEOUT K_SECONDS(30)
 

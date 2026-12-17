@@ -3,9 +3,9 @@
 #include <zephyr/sys/util.h>
 #include "bacnet/bacdef.h"
 #include "bacnet/basic/object/device.h"
-#include "bacnet_server.h"
+#include "fram_object_store.h"
 
-LOG_MODULE_REGISTER(bacnet_hooks, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(bacnet_hooks, CONFIG_FRAM_LOG_LEVEL);
 
 /** @brief Wrap the Device_Create_Object function to handle FRAM integration
  *  @param data The create object data

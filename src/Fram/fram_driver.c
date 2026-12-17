@@ -8,18 +8,19 @@
 #include <zephyr/logging/log.h>
 
 #include "fram_driver.h"
+#include "main.h"
 
 /* ============================================================
  * CONFIGURATION DU MODULE
  * ============================================================ */
 
-LOG_MODULE_REGISTER(fram_driver, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(fram_driver, CONFIG_FRAM_LOG_LEVEL);
 
 #define FRAM_MAX_READ_CHUNK 32U
 
 static const struct device *s_fram_bus;
 static const struct spi_config *s_fram_cfg;
-static fram_state_t g_fram_state;
+static fram_state_t g_fram_state EXT_RAM_BSS;
 
 /* ============================================================
  * VERIFICATION DES PARAMETRES
@@ -56,7 +57,7 @@ static int fram_check_params(const struct device *bus,
                 addr, (unsigned int)len);
         return -EINVAL;
     }
-
+    
     return 0;
 }
 

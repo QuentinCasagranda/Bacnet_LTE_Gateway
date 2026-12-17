@@ -3,10 +3,11 @@
 #include <errno.h>
 #include <string.h>
 #include <zephyr/kernel.h>
-#include <zephyr/logging/log.h>
 #include <zephyr/net/sntp.h>
+#include <zephyr/logging/log.h>
+#include "ntp/ntp.h"
 
-LOG_MODULE_REGISTER(rtc_driver, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(rtc_driver, CONFIG_RTC_LOG_LEVEL);
 
 #define RTC_FRANCE_UTC_OFFSET_SEC ((time_t)RTC_FRANCE_UTC_OFFSET_HOURS * 3600)
 
@@ -17,6 +18,19 @@ void rtc_driver_set_sync_callback(rtc_driver_sync_cb_t cb)
 {
 	g_sync_cb = cb;
 }
+
+bool rtc_time_is_valid(const struct rtc_time *t)
+{
+    int year = t->tm_year + 1900;
+
+    return (year >= RTC_MIN_VALID_YEAR) && (year <= RTC_MAX_VALID_YEAR) &&
+           (t->tm_mon >= 0) && (t->tm_mon <= 11) &&
+           (t->tm_mday >= 1) && (t->tm_mday <= 31) &&
+           (t->tm_hour >= 0) && (t->tm_hour <= 23) &&
+           (t->tm_min >= 0) && (t->tm_min <= 59) &&
+           (t->tm_sec >= 0) && (t->tm_sec <= 59);
+}
+
 static void tm_to_rtc_time(const struct tm *src_tm, struct rtc_time *out_rtc)
 {
 	memset(out_rtc, 0, sizeof(*out_rtc));
@@ -102,16 +116,11 @@ int rtc_driver_apply_timestamp(time_t unix_sec)
 int rtc_driver_sync_ntp(const char *server, uint32_t timeout_ms)
 {
 	struct sntp_time ts = {0};
-	const char *target_server = (server != NULL) ? server : RTC_SNTP_SERVER;
-	uint32_t target_timeout = (timeout_ms > 0U) ? timeout_ms : RTC_SNTP_TIMEOUT_MS;
-
-	LOG_INF("Interrogation du serveur NTP (%s)...", target_server);
-	int ret = sntp_simple(target_server, target_timeout, &ts);
-	if (ret < 0) {
-		LOG_ERR("Erreur requete NTP : %d", ret);
+	int ret = ntp_get_time(server, timeout_ms, &ts);
+	if (ret < 0){
+		LOG_ERR("Error syncronising rtc with ntp");
 		return ret;
 	}
-
 	LOG_INF("Heure NTP recuperee ! Timestamp UNIX : %llu s", (unsigned long long)ts.seconds);
 	return rtc_driver_apply_timestamp((time_t)ts.seconds);
 }
@@ -146,4 +155,19 @@ int rtc_driver_read_and_log(struct rtc_time *out_time)
 	}
 
 	return 0;
+}
+
+void rtc_sync_task(void *p1, void *p2, void *p3)
+{
+    ARG_UNUSED(p1);
+    ARG_UNUSED(p2);
+    ARG_UNUSED(p3);
+
+    while(true) {
+        if (rtc_driver_is_ready() && rtc_driver_sync_ntp(NULL, 0) == 0) {
+            k_sleep(K_HOURS(6));
+        } else {
+            k_sleep(K_SECONDS(20));
+        }
+    }
 }

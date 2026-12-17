@@ -3,27 +3,28 @@
 
 #include <zephyr/logging/log.h>
 
-#include "bacnet_server.h"
+#include "fram_object_store.h"
 #include "fram_driver.h"
+#include "main.h"
 
-LOG_MODULE_REGISTER(bacnet_server, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(fram_object_store, CONFIG_FRAM_LOG_LEVEL);
 
 static BACNET_OBJECT_TYPE s_ctx_object_type = OBJECT_NONE;
 static create_object_function s_ctx_create_fn = NULL;
 static delete_object_function s_ctx_delete_fn = NULL;
 
 /* Suivi en RAM des slots occupes tant que fram_state_t n'a pas de champs created/instance */
-static bool s_bo_used[BACNET_FRAM_MAX_BO];
-static uint32_t s_bo_inst[BACNET_FRAM_MAX_BO];
+static bool s_bo_used[BACNET_FRAM_MAX_BO] EXT_RAM_BSS;
+static uint32_t s_bo_inst[BACNET_FRAM_MAX_BO] EXT_RAM_BSS;
 
-static bool s_bi_used[BACNET_FRAM_MAX_BI];
-static uint32_t s_bi_inst[BACNET_FRAM_MAX_BI];
+static bool s_bi_used[BACNET_FRAM_MAX_BI] EXT_RAM_BSS;
+static uint32_t s_bi_inst[BACNET_FRAM_MAX_BI] EXT_RAM_BSS;
 
-static bool s_ao_used[BACNET_FRAM_MAX_AO];
-static uint32_t s_ao_inst[BACNET_FRAM_MAX_AO];
+static bool s_ao_used[BACNET_FRAM_MAX_AO] EXT_RAM_BSS;
+static uint32_t s_ao_inst[BACNET_FRAM_MAX_AO] EXT_RAM_BSS;
 
-static bool s_cal_used[BACNET_FRAM_MAX_CALENDAR];
-static uint32_t s_cal_inst[BACNET_FRAM_MAX_CALENDAR];
+static bool s_cal_used[BACNET_FRAM_MAX_CALENDAR] EXT_RAM_BSS;
+static uint32_t s_cal_inst[BACNET_FRAM_MAX_CALENDAR] EXT_RAM_BSS;
 
 /**
  * Compte le nombre d'objets utilises

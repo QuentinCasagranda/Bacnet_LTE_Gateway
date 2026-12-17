@@ -10,6 +10,14 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+//==== FRAM/RTC headers =====
+#include <zephyr/drivers/spi.h>
+#include "rtc/rtc_driver.h"
+#include "Fram/fram_driver.h"
+#include "Fram/fram_object_store.h"
+
+
+
 #include "main.h"
 #include "hardware/gpios.h"
 #include "bacnet/schedules_operations.h"
@@ -56,6 +64,56 @@ static const char *Device_Name = "BACnet GateWay";
 static const uint32_t Analog_Value_Instance = 0;
 static const uint32_t Binary_Value_Instance = 0;
 static const uint32_t Schedule_Instance = 0;
+
+static const struct spi_dt_spec fram_spi =
+    SPI_DT_SPEC_GET(DT_NODELABEL(fram), SPI_WORD_SET(8) | SPI_TRANSFER_MSB);
+
+static atomic_t s_clock_resync_pending = ATOMIC_INIT(0);
+
+/**
+ * @brief Met l'horloge de la pile BACnet a l'heure locale de la puce RTC.
+ * @return 0 en cas de succes, un code d'erreur negatif sinon
+ *         (-ENODEV RTC absente, -ERANGE heure RTC invalide).
+ * @note A appeler depuis la tache BACnet (ou avant son demarrage).
+ */
+static int bacnet_clock_set_from_rtc(void)
+{
+    struct rtc_time now = { 0 };
+    BACNET_DATE bdate;
+    BACNET_TIME btime;
+    int ret;
+
+    if (!rtc_driver_is_ready()) {
+        return -ENODEV;
+    }
+
+    ret = rtc_driver_read_and_log(&now);
+    if (ret < 0) {
+        return ret;
+    }
+
+    if (!rtc_time_is_valid(&now)) { 
+        LOG_WRN("Heure RTC invalide (annee %d) : horloge BACnet non modifiee",
+                now.tm_year + 1900);
+        return -ERANGE;
+    }
+
+    datetime_set_date(&bdate, (uint16_t)(now.tm_year + 1900),
+                      (uint8_t)(now.tm_mon + 1), (uint8_t)now.tm_mday);
+    datetime_set_time(&btime, (uint8_t)now.tm_hour, (uint8_t)now.tm_min,
+                      (uint8_t)now.tm_sec, 0);
+    datetime_timesync(&bdate, &btime, false);
+
+    LOG_INF("Horloge BACnet mise a l'heure RTC : %04d-%02d-%02d %02d:%02d:%02d",
+            now.tm_year + 1900, now.tm_mon + 1, now.tm_mday,
+            now.tm_hour, now.tm_min, now.tm_sec);
+    return 0;
+}
+
+void app_request_bacnet_clock_resync(void)
+{
+    atomic_set(&s_clock_resync_pending, 1);
+}
 
 
 static void BACnet_Lighting_Device_Coldstart_Callback(void *context)
@@ -138,6 +196,10 @@ static void BACnet_Device_Init_Handler(void *context)
     uint32_t object_instance = bo_0_api->get_bacid(bo_0);
     Schedule_link_to_object_property(Schedule_Instance, object_instance, OBJECT_BINARY_OUTPUT, PROP_PRESENT_VALUE);
 
+    /* recree les objets sauvegardes en FRAM (BO/BI/AO/Schedule crees par le
+    reseau), APRES les objets par defaut et AVANT le rejeu des settings */
+    bacnet_server_restore_objects();
+
     /* restore any property values previously stored via WriteProperty */
     bacnet_settings_init();
     bacnet_settings_write_property_restore(&Settings_Restore_Callback, NULL);
@@ -149,6 +211,10 @@ static void BACnet_Device_Init_Handler(void *context)
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_TIME_SYNCHRONIZATION, handler_timesync);
     handler_timesync_set_callback_set(datetime_timesync);
     datetime_init();
+
+    /* horloge BACnet = heure locale de la RTC (apres datetime_init) */
+    (void)bacnet_clock_set_from_rtc();
+
     /* done */
     LOG_INF("BACnet Device ID: %u", Device_Object_Instance_Number());
     /* set the BACnet Basic Task device object timer for lighting output use */
@@ -164,6 +230,11 @@ static void BACnet_Device_Init_Handler(void *context)
  */
 static void BACnet_Device_Task_Handler(void *context)
 {
+    /* Nouvelle heure NTP ecrite dans la RTC : on remet l'horloge BACnet a l'heure */
+    if (atomic_cas(&s_clock_resync_pending, 1, 0)) {
+        (void)bacnet_clock_set_from_rtc();
+    }
+
     bacnet_reinitialize_device_task(
         BACnet_Lighting_Device_Coldstart_Callback, context);
 }
@@ -199,16 +270,36 @@ static int update_gpios(void){
     return ret;
 }
 
-
-
 void bacnet_server_task(void *p1, void *p2, void *p3)
 {
 
     bool port_initialized = false;
+    int ret;
 
     LOG_INF("BACnet Device: %s", Device_Name);
     LOG_INF("BACnet Stack Version " BACNET_VERSION_TEXT);
     LOG_INF("BACnet Stack Max APDU: %d", MAX_APDU);
+    /* ----- FRAM SPI specification ----- */
+    ret = fram_app_init(fram_spi.bus, &fram_spi.config);
+    if (ret < 0) {
+        LOG_ERR("FRAM init KO: %d", ret);
+    }
+    ret = bacnet_server_init();
+    if (ret < 0) {
+      LOG_ERR("bacnet_server init KO: %d", ret);
+    }
+    /* ---- */
+    /* Initialisation du module RTC DS3231 */
+    rtc_driver_set_sync_callback(app_request_bacnet_clock_resync);
+    if (rtc_driver_init() == 0) {
+        LOG_INF("RTC DS3231 disponible");
+
+        /* Lecture de l'heure conservee au demarrage */
+        rtc_driver_read_and_log(NULL);
+    } else {
+        LOG_WRN("RTC indisponible - fonctionnement BACnet maintenu");
+    }
+    /* ---- */
     bacnet_basic_init_callback_set(BACnet_Device_Init_Handler, NULL);
     bacnet_basic_task_callback_set(BACnet_Device_Task_Handler, NULL);
     bacnet_basic_init();

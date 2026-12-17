@@ -1,5 +1,5 @@
-#ifndef BACNET_SERVER_H_
-#define BACNET_SERVER_H_
+#ifndef FRAM_OBJECT_STORE_H_
+#define FRAM_OBJECT_STORE_H_
 
 #include <stdbool.h>
 #include <stdint.h>
