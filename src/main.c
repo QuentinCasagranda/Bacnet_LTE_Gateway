@@ -1,11 +1,4 @@
-/**
- * @file
- * @brief BACnet Stack sample Lighting Supervisor (B-LS) main file
- *        + persistance FRAM des objets BACnet + horloge RTC DS3231
- * @author Steve Karg <skarg@users.sourceforge.net>
- * @date November 2024
- * @copyright SPDX-License-Identifier: Apache-2.0
- */
+
 #include <errno.h>
 #include <zephyr/kernel.h>
 #include <zephyr/random/random.h>
@@ -22,51 +15,8 @@
 #include "Rtc/rtc_driver.h"
 #include "Fram/fram_driver.h"
 #include "Fram/bacnet_server.h"
-#include "hardware/gpios.h"
-#include "bacnet/schedules_operations.h"
-#ifdef CONFIG_CUSTOM_ANALOG_OUTPUT
-#include "analog_output.h"
-#endif
-#ifdef CONFIG_CUSTOM_BINARY_OUTPUT
-#include "binary_output.h"
-#endif
-#ifdef CONFIG_CUSTOM_BINARY_INPUT
-#include "binary_input.h"
-#endif
-/* BACnet Stack defines - first */
-#include "bacnet/bacdef.h"
-/* BACnet Stack core API */
-#include "bacnet/version.h"
-#include "bacnet/datetime.h"
-#include "bacnet/basic/services.h"
-#include "bacnet/basic/sys/mstimer.h"
-#include "bacnet/basic/sys/linear.h"
-/* BACnet Stack basic device API -
-   see bacnet/basic/server/bacnet_device.c for details */
-#include "bacnet/basic/object/device.h"
-/* BACnet Stack basic objects enabled in prj.conf */
-#include "bacnet/basic/object/bv.h"
-#include "bacnet/basic/object/av.h"
-#include "bacnet/basic/object/schedule.h"
-#if (BACNET_PROTOCOL_REVISION >= 17)
-#include "bacnet/basic/object/netport.h"
-#endif
-#include "bacnet/basic/server/bacnet_basic.h"
-#include "bacnet/basic/server/bacnet_port.h"
-/* BACnet Stack Zephyr services */
-#include <bacnet_settings/bacnet_settings.h>
-#include <bacnet_osif/bacnet_reinit.h>
-/* Logging module registration is already done in ports/zephyr/main.c */
-#include <bacnet_osif/bacnet_log.h>
-LOG_MODULE_DECLARE(bacnet, CONFIG_BACNETSTACK_LOG_LEVEL);
 
-/* Default values before we get the device instance and name from settings */
-static const uint32_t Device_Instance = CONFIG_BACNET_DEVICE_ID;
-static const char *Device_Name = "BACnet GateWay";
-/* instances for our objects */
-static const uint32_t Analog_Value_Instance = 0;
-static const uint32_t Binary_Value_Instance = 0;
-static const uint32_t Schedule_Instance = 0;
+LOG_MODULE_DECLARE(bacnet, CONFIG_BACNETSTACK_LOG_LEVEL);
 
 /* FRAM MB85RS256A : noeud "fram" declare dans l'overlay (sur spi2) */
 static const struct spi_dt_spec fram_spi =
@@ -136,33 +86,6 @@ static int bacnet_clock_set_from_rtc(void)
 void app_request_bacnet_clock_resync(void)
 {
     atomic_set(&s_clock_resync_pending, 1);
-}
-
-static void BACnet_Lighting_Device_Coldstart_Callback(void *context)
-{
-    int err;
-
-    (void)context;
-    LOG_INF("COLDSTART: Clearing BACnet settings...");
-    err = bacnet_settings_clear();
-    if (err < 0) {
-        LOG_ERR("COLDSTART: Failed to clear BACnet settings: %d", err);
-    } else {
-        LOG_INF("COLDSTART: Successfully cleared BACnet settings");
-    }
-}
-
-/**
- * @brief Callback data for WriteProperty restore iterator
- * @param write_function The WriteProperty function to call
- * @param context The context to pass to the WriteProperty function
- * @return true if the WriteProperty succeeded
- */
-static bool
-Settings_Restore_Callback(BACNET_WRITE_PROPERTY_DATA *wp_data, void *context)
-{
-    (void)context;
-    return Device_Write_Property(wp_data);
 }
 
 /**
@@ -325,17 +248,7 @@ int main(void)
         LOG_WRN("RTC indisponible - fonctionnement BACnet maintenu");
     }
 
-    bacnet_basic_init();
-    for (;;) {
-        k_sleep(K_MSEC(CONFIG_BACNET_BASIC_SERVER_KSLEEP));
-        bacnet_basic_task();
-        if (port_initialized) {
-            bacnet_port_task();
-        } else {
-            port_initialized = bacnet_port_init();
 
-        }
-    }
 
     return 0;
 }

@@ -61,6 +61,11 @@
 
 };
 
+//  activation PSRAM
+&psram0 {
+    size = <DT_SIZE_M(8)>;
+};
+
 &pinctrl {
     i2c0_default: i2c0_default {
         group1 {
