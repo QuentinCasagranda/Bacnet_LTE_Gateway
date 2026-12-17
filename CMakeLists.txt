@@ -18,6 +18,9 @@ zephyr_ld_options(-Wl,--wrap=Device_Create_Object)
 zephyr_ld_options(-Wl,--wrap=Device_Delete_Object)
 #-------
 
+# Interception des creations / suppressions d'objets (src/Fram/bacnet_object_hooks.c)
+zephyr_ld_options(-Wl,--wrap=Device_Create_Object)
+zephyr_ld_options(-Wl,--wrap=Device_Delete_Object)
 
 # ---------------------- ADD  ----------------------
 set(gen_dir ${ZEPHYR_BINARY_DIR}/include/generated/)

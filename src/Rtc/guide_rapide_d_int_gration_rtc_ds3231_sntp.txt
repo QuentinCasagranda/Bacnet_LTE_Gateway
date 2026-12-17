@@ -1,0 +1,81 @@
+================================================================================
+   INTEGRATION MODULE RTC (DS3231 / I2C0) & SYNCHRO SNTP (ZEPHYR RTOS)
+   Cible : ESP32-S3 | Projet : Bacnet_LTE_Gateway (sans gestion Wi-Fi)
+================================================================================
+
+1. FICHIERS LIVRES / MIS A JOUR
+--------------------------------------------------------------------------------
+- rtc_driver.h / rtc_driver.c :
+    Pilote applicatif pour la puce horloge temps reel DS3231 (alias rtc0),
+    conversion UNIX (UTC) vers heure locale France (offset configurable),
+    mise a l'heure SNTP (lorsque le reseau est deja etabli par le module
+    Wi-Fi de l'equipe) et lecture/affichage de l'heure courante.
+
+- Overlay Devicetree (esp32s3_devkitc_esp32s3_procpu.overlay) :
+    Alias rtc0 -> &ds3231_rtc, configuration pinctrl i2c0_default (GPIO8 SDA,
+    GPIO9 SCL avec pull-up) et noeud ds3231@0x68 sur &i2c0.
+
+
+2. PREREQUIS CONFIGURATION (prj.conf & CMakeLists.txt)
+--------------------------------------------------------------------------------
+Etape 2.1 - Verifier dans prj.conf (sans dupliquer les reglages Wi-Fi) :
+    CONFIG_I2C=y
+    CONFIG_RTC=y
+    CONFIG_RTC_DS3231=y
+    CONFIG_SNTP=y
+    CONFIG_LOG=y
+
+Etape 2.2 - Verifier l'overlay Devicetree :
+    - Alias rtc0 = &ds3231_rtc; present dans / { aliases { ... }; }.
+    - i2c0_default sur GPIO8 / GPIO9 actif sous &pinctrl.
+    - Noeud ds3231: ds3231@68 actif sous &i2c0 (status = "okay";).
+
+Etape 2.3 - Ajouter les sources dans CMakeLists.txt :
+    target_sources(app PRIVATE
+        src/Rtc/rtc_driver.c
+    )
+    zephyr_include_directories(
+        src/Rtc
+    )
+
+
+3. INTEGRATION DANS LE CODE APPLICATIF (ETAPE PAR ETAPE)
+--------------------------------------------------------------------------------
+Etape 3.1 - Inclure l'en-tete dans main.c :
+    #include "Rtc/rtc_driver.h"
+
+Etape 3.2 - Initialiser le module RTC au demarrage (dans main) :
+    if (rtc_driver_init() < 0) {
+        /* Gerer l'indisponibilite du RTC */
+    }
+
+Etape 3.3 - Synchroniser via SNTP une fois le reseau pret (cote Wi-Fi equipe) :
+    if (rtc_driver_sync_ntp(NULL, 0) == 0) {
+        rtc_driver_read_and_log(NULL);
+    }
+
+Etape 3.4 - Relire ou appliquer un timestamp UNIX si necessaire :
+    struct rtc_time now = {0};
+    rtc_driver_read_and_log(&now);
+    /* Ou directement : rtc_driver_apply_timestamp(unix_sec); */
+
+
+4. REGLES IMPORTANTES POUR EVITER LES BUGS
+--------------------------------------------------------------------------------
+- NE PAS dupliquer int main(void) ni la logique de connexion Wi-Fi dans le
+  module RTC : la connexion reseau est geree par le module Wi-Fi de l'equipe.
+- NE PAS reutiliser le nom de module de log LOG_MODULE_REGISTER(rtc_driver, ...).
+- Surveiller l'occupation RAM (dram0_0_seg) sur ESP32-S3 lors des ajouts
+  fonctionnels dans le projet global.
+
+
+5. VALIDATION RAPIDE SUR CARTE
+--------------------------------------------------------------------------------
+1. Compiler et flasher l'image ESP32-S3 :
+   west build -b esp32s3_devkitc/esp32s3/procpu
+   west flash
+2. Verifier dans les logs serie :
+   - "Module RTC initialise avec succes".
+   - Une fois le reseau actif : "Heure NTP recuperee !", mise a l'heure du
+     DS3231 puis "RTC DS3231 relue : JJ/MM/AAAA HH:MM:SS".
+================================================================================
