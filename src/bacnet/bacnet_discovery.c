@@ -167,7 +167,7 @@ static void rpm_ack_handle_data(BACNET_READ_ACCESS_DATA *rpm_data)
                 LOG_DBG("Property_id %u",property_id);
                 LOG_DBG("Object type %s", bactext_object_type_name(obj_id.type));
                 LOG_DBG("Object instance %u", obj_id.instance);
-                LOG_ERR("BACnet Error: %s: %s\r\n",
+                LOG_ERR("BACnet RPM ack Error: %s: %s\r\n",
                     bactext_error_class_name(
                         (int)listOfProperties->error.error_class),
                     bactext_error_code_name(

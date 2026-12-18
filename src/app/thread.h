@@ -4,7 +4,7 @@
 // Stack size defines
 #define BACNET_SERVER_STACK_SIZE    8192
 #define BACNET_DEVICE_STACK_SIZE    10240
-#define WIFI_STACK_SIZE             2048
+#define WIFI_STACK_SIZE             1536
 #define MODEM_STACK_SIZE            4096
 #define HTTP_STACK_SIZE             2048
 #define ETHERNET_STACK_SIZE         2048
