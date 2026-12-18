@@ -79,7 +79,7 @@ static void rp_complete(uint8_t invoke_id, int result)
     k_mutex_lock(&rp_lock, K_FOREVER);
     match = (rp_invoke != RP_NO_INVOKE) && (invoke_id == rp_invoke);
     if (match) {
-        LOG_INF("result: %i", result);
+        LOG_DBG("RP/RPM result: %i", result);
         rp_result = result;
         rp_invoke = RP_NO_INVOKE;   /* a late duplicate is now ignored */
     }
@@ -156,7 +156,7 @@ static void rpm_ack_handle_data(BACNET_READ_ACCESS_DATA *rpm_data)
                         }
                         break;
                     default:
-                        LOG_INF("%s", bactext_property_name(property_id));
+                        LOG_DBG("Unsupported property %s", bactext_property_name(property_id));
                         break;
                     }
                     value = value->next;
@@ -164,9 +164,9 @@ static void rpm_ack_handle_data(BACNET_READ_ACCESS_DATA *rpm_data)
             }
             else {
                 /* AccessError */
-                LOG_INF("Property_id %u",property_id);
-                LOG_INF("Object type %s", bactext_object_type_name(obj_id.type));
-                LOG_INF("Object instance %u", obj_id.instance);
+                LOG_DBG("Property_id %u",property_id);
+                LOG_DBG("Object type %s", bactext_object_type_name(obj_id.type));
+                LOG_DBG("Object instance %u", obj_id.instance);
                 LOG_ERR("BACnet Error: %s: %s\r\n",
                     bactext_error_class_name(
                         (int)listOfProperties->error.error_class),
@@ -199,10 +199,10 @@ static void custom_handler_i_am_add(uint8_t *service_request, uint16_t service_l
     len = bacnet_iam_request_decode(
         service_request, service_len, &device_id, &max_apdu, &segmentation,
         &vendor_id);
-    LOG_INF("Received I-Am Request");
+    LOG_DBG("Received I-Am Request");
 
     if (len != -1) {
-        LOG_INF("From %lu, MAC = %d.%d.%d.%d.%d.%d",(unsigned long)device_id, src->mac[0], src->mac[1], src->mac[2],src->mac[3], src->mac[4], src->mac[5]);
+        LOG_DBG("From %lu, MAC = %d.%d.%d.%d.%d.%d",(unsigned long)device_id, src->mac[0], src->mac[1], src->mac[2],src->mac[3], src->mac[4], src->mac[5]);
         address_add(device_id, max_apdu, src);
         update_device_array(device_id, src, max_apdu);
     } else {
@@ -255,7 +255,7 @@ static void custom_handler_read_property_ack(uint8_t *service_request, uint16_t 
                         if(s_count + 1 <= MAX_SCHEDULES)
                         {
                             s_count ++;
-                            LOG_INF("s_count: %u", s_count);
+                            LOG_DBG("schedule count: %u", s_count);
                             int rc = get_schedule_of_dev_by_index(rp_dev, s_count - 1, &schedule);
                             if (rc < 0){
                                 LOG_ERR("Cannot write object info : %i", rc);
@@ -744,19 +744,19 @@ static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id
     case BACNET_APPLICATION_TAG_REAL:
         obj->value.real = value->type.Real;
         obj->value_tag = BACNET_APPLICATION_TAG_REAL;
-        LOG_INF("%s - %u value: %.2f", bactext_object_type_name(obj->info.type), obj->info.instance, (double)obj->value.real);
+        LOG_DBG("%s - %u value: %.2f", bactext_object_type_name(obj->info.type), obj->info.instance, (double)obj->value.real);
         break;
 
     case BACNET_APPLICATION_TAG_ENUMERATED:
         obj->value.uint = value->type.Enumerated;
         obj->value_tag = BACNET_APPLICATION_TAG_ENUMERATED;
-        LOG_INF("%s - %u value: %u", bactext_object_type_name(obj->info.type), obj->info.instance, obj->value.uint);
+        LOG_DBG("%s - %u value: %u", bactext_object_type_name(obj->info.type), obj->info.instance, obj->value.uint);
         break;
 
     case BACNET_APPLICATION_TAG_UNSIGNED_INT:
         obj->value.uint = (uint32_t)value->type.Unsigned_Int;
         obj->value_tag = BACNET_APPLICATION_TAG_UNSIGNED_INT;
-        LOG_INF("%s - %u value: %u", bactext_object_type_name(obj->info.type), obj->info.instance, obj->value.uint);
+        LOG_DBG("%s - %u value: %u", bactext_object_type_name(obj->info.type), obj->info.instance, obj->value.uint);
         break;
 
     case BACNET_APPLICATION_TAG_BOOLEAN:
@@ -774,12 +774,12 @@ static int update_device_object_properties(BAC_DEV *dev, BACNET_OBJECT_ID obj_id
         }
         memcpy(obj->name, name->value, len);
         obj->name[len] = '\0';
-        LOG_INF("%s - %u name: %s", bactext_object_type_name(obj->info.type), obj->info.instance, obj->name);
+        LOG_DBG("%s - %u name: %s", bactext_object_type_name(obj->info.type), obj->info.instance, obj->name);
         break;
         }
 
     default:
-        LOG_INF("value tag unknown");
+        LOG_DBG("value tag unsupported: %s", bactext_application_tag_name(value->tag));
         break;
     }
 
@@ -935,7 +935,7 @@ static int update_schedule_object_properties(BAC_DEV *dev, uint32_t instance, BA
                     break;        
                 
                 default:
-                    LOG_WRN("unknown tag %u", schedule->tv[i][j].tag);
+                    LOG_DBG("unknown tag %s", bactext_application_tag_name(schedule->tv[i][j].tag));
                     break;
                 }
                 
@@ -954,12 +954,12 @@ static int update_schedule_object_properties(BAC_DEV *dev, uint32_t instance, BA
         }
         memcpy(schedule->name, name->value, len);
         schedule->name[len] = '\0';
-        LOG_INF("schedule - %u name: %s",schedule->instance, schedule->name);
+        LOG_DBG("schedule - %u name: %s",schedule->instance, schedule->name);
         break;
         }
 
     default:
-        LOG_WRN("value tag unknown");
+        LOG_DBG("value tag unsupported: %s", bactext_application_tag_name(value->tag));
         break;
     }
 
@@ -1446,7 +1446,7 @@ static void whois_manual_work_fn(struct k_work *work)
 {
     ARG_UNUSED(work);
     k_work_reschedule_for_queue(&bacnet_wq, &whois_work, K_NO_WAIT);
-    LOG_INF("Manual Who-Is sent");
+    LOG_DBG("Manual Who-Is sent");
 }
 
 /**

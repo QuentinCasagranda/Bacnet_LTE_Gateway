@@ -13,10 +13,6 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(threads, CONFIG_THREAD_LOG_LEVEL);
 
-/* Le reseau est disponible des que le Wi-Fi OU l'Ethernet est connecte */
-static inline bool network_available(void){
-    return wifi_connected || ethernet_connected;
-}
 
 // Threads creation
 K_THREAD_DEFINE(wifi_thread, WIFI_STACK_SIZE, wifi_task, NULL, NULL, NULL, 8, 0, 0);

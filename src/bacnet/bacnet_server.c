@@ -190,9 +190,8 @@ static void BACnet_Device_Init_Handler(void *context)
              
         }
     }
-    // Schedule_Weekly_Schedule_Set(Schedule_Instance, 3, &entry);
-    // Schedule_Weekly_Schedule_Time_Value_Set(Schedule_Instance, 3, 1, &entry2.Time_Value);
-    // Schedule_Weekly_Schedule_Set(Schedule_Instance, 3, &entry2);
+
+    
     uint32_t object_instance = bo_0_api->get_bacid(bo_0);
     Schedule_link_to_object_property(Schedule_Instance, object_instance, OBJECT_BINARY_OUTPUT, PROP_PRESENT_VALUE);
 
@@ -279,27 +278,27 @@ void bacnet_server_task(void *p1, void *p2, void *p3)
     LOG_INF("BACnet Device: %s", Device_Name);
     LOG_INF("BACnet Stack Version " BACNET_VERSION_TEXT);
     LOG_INF("BACnet Stack Max APDU: %d", MAX_APDU);
-    /* ----- FRAM SPI specification ----- */
-    ret = fram_app_init(fram_spi.bus, &fram_spi.config);
-    if (ret < 0) {
-        LOG_ERR("FRAM init KO: %d", ret);
-    }
-    ret = bacnet_server_init();
-    if (ret < 0) {
-      LOG_ERR("bacnet_server init KO: %d", ret);
-    }
-    /* ---- */
-    /* Initialisation du module RTC DS3231 */
-    rtc_driver_set_sync_callback(app_request_bacnet_clock_resync);
-    if (rtc_driver_init() == 0) {
-        LOG_INF("RTC DS3231 disponible");
+    // /* ----- FRAM SPI specification ----- */
+    // ret = fram_app_init(fram_spi.bus, &fram_spi.config);
+    // if (ret < 0) {
+    //     LOG_ERR("FRAM init KO: %d", ret);
+    // }
+    // ret = bacnet_server_init();
+    // if (ret < 0) {
+    //   LOG_ERR("bacnet_server init KO: %d", ret);
+    // }
+    // /* ---- */
+    // /* Initialisation du module RTC DS3231 */
+    // rtc_driver_set_sync_callback(app_request_bacnet_clock_resync);
+    // if (rtc_driver_init() == 0) {
+    //     LOG_INF("RTC DS3231 disponible");
 
-        /* Lecture de l'heure conservee au demarrage */
-        rtc_driver_read_and_log(NULL);
-    } else {
-        LOG_WRN("RTC indisponible - fonctionnement BACnet maintenu");
-    }
-    /* ---- */
+    //     /* Lecture de l'heure conservee au demarrage */
+    //     rtc_driver_read_and_log(NULL);
+    // } else {
+    //     LOG_WRN("RTC indisponible - fonctionnement BACnet maintenu");
+    // }
+    // /* ---- */
     bacnet_basic_init_callback_set(BACnet_Device_Init_Handler, NULL);
     bacnet_basic_task_callback_set(BACnet_Device_Task_Handler, NULL);
     bacnet_basic_init();

@@ -90,7 +90,7 @@ int write_device_object_present_value(BAC_DEV *device, BACNET_OBJECT_ID obj_id, 
         break;
 
     default:
-        LOG_WRN("value tag unknown: %u", value_tag);
+        LOG_DBG("value tag unknown: %s", bactext_application_tag_name(value_tag));
         return -EINVAL;
     }
 
@@ -103,7 +103,7 @@ int write_device_object_present_value(BAC_DEV *device, BACNET_OBJECT_ID obj_id, 
         return -ENOMEM;
     }
 
-    LOG_INF("WriteProperty sent to device %u, %s %u (invoke %u)", device->device_id,
+    LOG_DBG("WriteProperty sent to device %u, %s %u (invoke %u)", device->device_id,
             bactext_object_type_name(obj_id.type), obj_id.instance, invoke_id);
     return invoke_id;
 }
@@ -172,7 +172,7 @@ static void write_work_fn(struct k_work *work)
             value = &req.value.boolean;
             break;
         default:
-            LOG_ERR("Write: unsupported tag %u", req.tag);
+            LOG_DBG("Write: unsupported tag %s", bactext_application_tag_name(req.tag));
             continue;
         }
 

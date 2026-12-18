@@ -13,9 +13,6 @@ FILE(GLOB_RECURSE app_sources src/*.c)
 
 #----------
 target_sources(app PRIVATE ${app_sources}) 
-
-zephyr_ld_options(-Wl,--wrap=Device_Create_Object)
-zephyr_ld_options(-Wl,--wrap=Device_Delete_Object)
 #-------
 
 # Interception des creations / suppressions d'objets (src/Fram/bacnet_object_hooks.c)

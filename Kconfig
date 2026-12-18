@@ -1,7 +1,7 @@
 # Copyright 2025 NXP
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 
-mainmenu "Network Wi-Fi apsta_mode application"
+mainmenu "BACnet LTE Gateway"
 
 config WIFI_SAMPLE_SSID
 	string "SSID of the target AP"
@@ -69,4 +69,5 @@ config BACNET_DEVICE_ID
 	help
 		ID number used to create the device
 		For example: 260126
+
 source "Kconfig.zephyr"
